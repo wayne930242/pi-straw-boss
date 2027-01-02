@@ -212,6 +212,23 @@ test('a unit idle again after a turn that moved neither its todos nor its train 
 	assert.equal(b.sent.length, 1); assert.match(b.sent[0]!.text, /mark idle.*todo 2\/4/); b.watches.stopAll();
 });
 
+test('idle again is news for a unit that shows neither todos nor a train, for one whose child or monitor ended since, and for one at another todo', async () => {
+	const m = (status: 'running' | 'done') => ({ id: '1', what: '1', status, lines: 0, at: 0, ...(status === 'done' ? { exit: 0 } : {}) }), child = unit({ key: 'c', name: 'alpha' }), todo = { done: 1, total: 4 };
+	const cases: Record<string, [between: Partial<Unit>[], rest: Partial<Unit>]> = {
+		bare: [[{}], {}],
+		child: [[{ todo, subs: [child] }, { todo }], { todo }],
+		monitor: [[{ todo, monitors: [m('running')] }, { todo, monitors: [m('done')] }], { todo, monitors: [m('done')] }],
+		'another todo': [[{ todo: { ...todo, now: 'b' } }], { todo: { ...todo, now: 'b' } }],
+	};
+	for (const [name, [between, rest]] of Object.entries(cases)) {
+		const w = world(); await w.add({ everyChange: undefined });
+		await w.beat(netOf([unit({ mark: 'idle', ...(name === 'bare' ? {} : { todo: name === 'another todo' ? { ...todo, now: 'a' } : todo }) })])); assert.equal(w.sent.length, 1, name);
+		for (const u of between) await w.beat(netOf([unit({ mark: 'working', ...u })]), RATE_MS);
+		assert.equal(w.sent.length, 1, name);
+		await w.beat(netOf([unit({ mark: 'idle', ...rest })]), RATE_MS); assert.equal(w.sent.length, 2, name); w.watches.stopAll();
+	}
+});
+
 const marks = ["waiting", "error", "working"] as const;
 const two = (a: Unit["mark"], b: Unit["mark"]) => netOf([unit({ mark: a }), unit({ id: "u2", key: "u2", name: "api", mark: b })]);
 /** Two watches, u1 and u2, and `n` messages of u1 `ms` apart: the hour's bucket starts at the first. Each reading comes 2 s after the clock moved, so watch-read's own reading of a long gap (of the state before) has landed first. */

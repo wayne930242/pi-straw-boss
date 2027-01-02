@@ -154,7 +154,7 @@ A main or a train asks the sb server to watch one unit of the net with `boss_wat
 On a box's `link:<short>` watch, `activeMinutesAgo` tells you how many minutes ago a main last acted. An unchanged board line can be hours old while that main is working. Boxes that don't report activity omit the field.
 The server wakes the main for a block or question, a stall, idle, offline, disappearance, completion or failure, a monitor that failed, the end of a link wait, a stopped or failed train, or expiry.
 The next wake and the watch list include recent progress, such as completed todos, passing train steps, and a monitor that ended well while the unit works on.
-A unit that goes idle again with its todos and train unchanged wakes nobody a second time.
+A unit that goes idle again with its todos and train unchanged, and nothing under it ended, wakes nobody a second time. A unit that shows no todos and no train wakes at each idle.
 Set `everyChange: true` to wake on progress too.
 
 - `key`: the unit's session id or its key in the net;

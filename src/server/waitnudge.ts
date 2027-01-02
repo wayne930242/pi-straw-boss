@@ -63,7 +63,7 @@ export function nudgeBook(sent: ReturnType<typeof poolSent>, now: number, caps: 
 		} };
 	}
 	/** The reminders due now, one for each owner and link: every wait it covers advances with it, or none does. */
-	const lines = () => [...groups.values()].map(({ owner, link, receipts }) => ({ owner, link, key: receipts.map(r => r.next).sort()[0]!, done() {
+	const lines = () => [...groups.values()].map(({ owner, link, receipts }) => ({ owner, link, /** The first word of one of these waits. */ first: receipts.some(r => r.mark.endsWith(':0')), key: receipts.map(r => r.next).sort()[0]!, done() {
 		for (const { mark, next } of receipts) { delete sent.marks[mark]; sent.marks[next] = now; }
 	} }));
 	return { due, late, lines, async finish(periodic: boolean) {

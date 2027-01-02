@@ -208,6 +208,8 @@ export function createWatches(d: WatchesDeps) {
 			const before = w.signals, previous = w.observed ?? w.told?.facts;
 			w.signals = { ...signals(r, w.idleMs), ...(before?.idled !== undefined ? { idled: before.idled } : {}) }; w.observed = facts;
 			const current = w.signals;
+			// What ended under it since is news that its next idle brings.
+			if (before && (removed(before.running, current.running).length || removed(before.children, current.children).length || current.passed?.some(id => !before.passed?.includes(id)))) delete current.idled;
 			const changes: string[] = [];
 			if (before) {
 				const difference = (label: string, old: string[], next: string[]) => {

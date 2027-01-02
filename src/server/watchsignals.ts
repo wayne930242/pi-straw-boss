@@ -1,7 +1,7 @@
 import type { Reply } from './socket.ts';
 
 interface Reading {
-	todo?: { done: number; total: number };
+	todo?: { done: number; total: number; now?: string };
 	mark?: string; state?: string; asking?: boolean; question?: string; finished?: boolean;
 	train?: { status: string; step?: string; failedSteps?: number[] };
 	subs?: { name: string; mark: string; question?: string }[];
@@ -14,7 +14,7 @@ export interface Signals {
 	alerts: string[]; waits: string[]; running: string[]; children: string[];
 	/** The unit goes on by itself: what ends well under it asks nothing of its watcher. */ works?: boolean;
 	/** Its monitors that ended well. */ passed?: string[];
-	/** Where its todos and its train stand. */ stands?: string;
+	/** Where its todos and its train stand; absent for a unit that shows neither, as a teammate's main. */ stands?: string;
 	/** Where they stood when a default watch last told it idle: idle again there is the same news (watches.ts). */ idled?: string;
 }
 const needs = new Set(['waiting', 'asking', 'blocked', 'stalled', 'idle', 'offline', 'gone', 'done', 'finished', 'failed', 'error', 'dead', 'stopped', 'held']);
@@ -46,7 +46,7 @@ export function signals(r: Reply, idleMs?: number): Signals {
 	if (t && ['ended', 'stale', 'stopped', 'failed'].includes(t.status)) alerts.push(`train:${t.status}`);
 	const waits = (r.waits ?? u.waits ?? []) as { id: string }[];
 	return { alerts, running, waits: waits.map(w => w.id), children, passed, works: u.mark === 'working' || u.mark === 'commanding',
-		stands: JSON.stringify([u.todo?.done, u.todo?.total, t?.status, t?.step, t?.failedSteps]) };
+		...((u.todo?.total || t) && { stands: JSON.stringify([u.todo?.done, u.todo?.total, u.todo?.now, t?.status, t?.step, t?.failedSteps]) }) };
 }
 /** L1 is local to a ledger. Link monitors can also have identical labels. */
 export function removed(before: string[], after: string[]): string[] {
@@ -62,7 +62,7 @@ export function removed(before: string[], after: string[]): string[] {
 const IDLE = 'unit:idle';
 export const tellsIdle = (s: Signals) => s.alerts.includes(IDLE);
 /** Whether the watcher has something to do. A monitor or the last child that ended well while the unit works on is progress; where its result is not known (a teammate device's labels) or the unit rests, it wakes.
- * An idle unit whose todos and train stand where the last idle was told is the same news: it only took a turn in between. */
+ * An idle unit whose todos and train stand where the last idle was told is the same news: it only took a turn in between, and nothing under it ended (watches.ts). */
 export function actionable(state: string, before: Signals | undefined, after: Signals): boolean {
 	const again = (alert: string) => alert === IDLE && after.idled !== undefined && after.idled === after.stands;
 	if (needs.has(state) && state !== 'waiting' || state === 'expired' || after.alerts.some(a => !before?.alerts.includes(a) && !again(a))) return true;

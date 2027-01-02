@@ -361,7 +361,8 @@ export function createWaitWatch(d: WaitDeps, sent: ReturnType<typeof poolSent>) 
 		}
 		for (const group of lates.values()) await sayLate(group);
 		if (periodic) sayCircles();
-		for (const r of nudges.lines()) box.main(headOf(r.owner), 'Owner', '', { key: r.key, text: `work is waiting on ${r.link}. Please check its progress; nothing to answer, its waiter is told when it ends.`, calm: true, done: r.done }, now);
+		// The first wakes: an idle standing main has nothing else that would. The two a day apart are notes.
+		for (const r of nudges.lines()) box.main(headOf(r.owner), 'Owner', '', { key: r.key, text: `work is waiting on ${r.link}. Please check its progress; nothing to answer, its waiter is told when it ends.`, ...(!r.first && { calm: true as const }), done: r.done }, now);
 		// A target that turned up starts anew when it is missed again. A wait that no main has now may be on its way to the next one.
 		if (periodic) for (const [k, at] of Object.entries(sent.marks)) if (k.startsWith('unmet:') && !seenUnmet.has(k) && (settled.has(k.split(':').slice(2).join(':')) || now - at >= 2 * DAY)) { delete sent.marks[k]; dirty = true; }
 		wakeAll();

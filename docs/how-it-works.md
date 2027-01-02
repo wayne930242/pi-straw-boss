@@ -1430,7 +1430,7 @@ The server does not edit the todo.
 
 **Who waits for you.** The owner of a todo that other mains wait for sees it in the result of its next `todo` call, once for each waiter: `others wait for your todos: #12 "Weekly cut" ← 01a2b1d5 #698 (integ)` (`src/pool/waitedby.ts`).
 
-When a todo or pool item has waited 15 minutes on an open link, sb reminds the owner of the work it needs. The reminder is a note, read with the owner's next turn: it asks for no answer, and a wait that goes on is brought to the waiter and its lead later.
+When a todo or pool item has waited 15 minutes on an open link, sb reminds the owner of the work it needs. The first reminder wakes the owner; the two that follow, a day apart, are notes read with its next turn: it asks for no answer, and a wait that goes on is brought to the waiter and its lead later.
 For a todo link, sb skips the reminder if the waiting session owns the target after any moves or handovers.
 For `car:` that is the coordinator; for `train:` it is the integrator named by the receipt or the yard.
 For `ticket:` sb takes the first `doing` result of the local owner lookup, then falls back to a local claim.
@@ -4131,7 +4131,7 @@ A main or a train asks the sb server to watch one unit of the net with `boss_wat
 
 **Verdicts.** Each watch is a loop in the server over `watch-read`, the hold the watchdog's tool used (at most 45 s, then asked again), with the stamp `since` chained inside the server. By default, including for watches set before the upgrade, sb wakes the main for a block or question, a stall, idle, offline, disappearance, completion or failure, a monitor that failed, the end of a link wait, a stopped or failed train, or expiry.
 Changes of mark, todo progress, passing steps, children starting or finishing while others run, and a monitor or the last child that ended well while the unit works on appear in the watch list and with the next wake. A monitor that ends where the unit then rests wakes, and so does any end of a teammate device's monitor, whose result the device does not send.
-A unit that is idle again after a turn in between wakes the watcher only once its todos or its train moved.
+A unit that is idle again after a turn in between wakes the watcher only once its todos or its train moved, or something under it ended. One that shows neither todos nor a train, as a teammate's main, wakes at each idle.
 Set `everyChange: true` for a line on each verdict but `unchanged`:
 
 | `state` | When |

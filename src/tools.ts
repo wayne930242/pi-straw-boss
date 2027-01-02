@@ -258,7 +258,7 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 					const why = reason.replace(/\s+/g, " ").trim();
 					if (!why || why.length > 200) throw new Error("reason is required: one line of 1 to 200 characters");
 					const advice = (snapshot: unknown) => ticketHandoff(pi, handoverSnapshot(snapshot).data?.tasks);
-					if (handoff === undefined) return { text: `Ready to hand over; nothing is open yet.${advice(snapshotOfBranch(s.branch()))} Write the handoff: the final decisions and limits, and one next step that names its todo. What is open stands in the todos, which go with it by themselves. Then call boss_handover with its path and reason.`, details: { prepared: true } };
+					if (handoff === undefined) return { text: `Ready to hand over; nothing is open yet.${advice(snapshotOfBranch(s.branch()))} Write the handoff: the final decisions, limits and authorizations (quoted), and one next step that names its todo. What is open stands in the todos, which go with it by themselves. Then call boss_handover with its path and reason.`, details: { prepared: true } };
 					const cwd = process.cwd(), path = isAbsolute(handoff) ? handoff : resolve(cwd, handoff);
 					let regular = false;
 					try { regular = lstatSync(path).isFile(); } catch { /* missing */ }
