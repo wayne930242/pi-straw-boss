@@ -7,8 +7,9 @@ import { sheet } from "./backstack.ts";
 import { draftBox, wentOff } from "./composer.ts";
 import { copyText } from "./copy.ts";
 import { h, hc, type Kid, put, tap } from "./dom.ts";
+import { noun } from "./nouns.ts";
 import { pauseRefusal } from "./pauserefusal.ts";
-import { cut, longWords, markOf, pauseLine, waitWords } from "./pausewords.ts";
+import { cut, longWords, markOf, pauseLine } from "./pausewords.ts";
 import { type Answer, post } from "./post.ts";
 import { psheet } from "./psheet.ts";
 import { aim } from "./render.ts";
@@ -44,14 +45,16 @@ function swap(host: HTMLElement, kids: (Node | string)[], or?: HTMLElement | nul
 	if (mine !== undefined) ((mine && host.querySelector<HTMLElement>(`.${mine.split(" ")[0]}`)) || or)?.focus({ preventScroll: true });
 }
 /** The link of one met, in the words of its state; else sb's own words. */
-function metWords({ what, name }: PauseMet): string {
+export function metWords({ what, name }: PauseMet): string {
 	if (what === "time") return m.pu_met_time();
 	if (what === "message") return m.pu_met_message();
 	if (what === "answer") return m.pu_met_answer();
 	const [, link, state] = /^(\S+) (landed|dropped|returned|ambiguous)$/.exec(what) ?? [];
-	const of = { name: link?.startsWith("train:") ? `${m.role_train()} ${link.slice(6)}` : cut(name ?? link ?? "") };
+	const of = { name: link?.startsWith("train:") ? `${noun("role_train")} ${link.slice(6)}` : cut(name ?? link ?? "") };
 	return state === "landed" ? m.pu_met_landed(of) : state === "dropped" ? m.pu_met_dropped(of) : state === "returned" ? m.pu_met_returned(of) : state ? m.pu_met_ambiguous(of) : cut(what);
 }
+/** One wait of the opened one: what is to be done, or whose result nothing here names. */
+export const waitWords = ({ link, name, unnamed }: NonNullable<AwayLook["waitsFor"]>[number]) => ((of) => (unnamed ? m.pu_item_unnamed(of) : link.startsWith("train:") ? m.pu_item_train(of) : m.pu_item(of)))({ what: cut(name ?? link) });
 /** The times he can pick without typing one, those still ahead. */
 function times(at: number): [number, string][] {
 	const day = (plus: number, hour: number) => { const t = new Date(at); t.setDate(t.getDate() + plus); return t.setHours(hour, 0, 0, 0); };

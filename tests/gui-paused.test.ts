@@ -9,7 +9,8 @@ import { whenOf } from "../gui/aderest.ts";
 import { putFacts, STATES, stateOf } from "../gui/adestate.ts";
 import { popped } from "../gui/backstack.ts";
 import { m } from "../gui/paraglide/messages.js";
-import { conditionWords, waitWords } from "../gui/pausewords.ts";
+import { metWords, waitWords } from "../gui/paused.ts";
+import { conditionWords } from "../gui/pausewords.ts";
 import { shutSheets } from "../gui/psheet.ts";
 import { formatRoute, type Route } from "../gui/router.ts";
 import { NO_PAGES } from "./ade-pages.ts";
@@ -226,6 +227,7 @@ test("a train and a wait that nothing names have their own words, in the row and
 	assert.equal(said({ on: ["Save format 2"], trains: [train], unnamed: ["Publish the tool"] }), [m.pu_waits({ what: "Save format 2" }), m.pu_waits_train({ what: train }), m.pu_waits_unnamed({ what: "Publish the tool" }), latest].join(" · "));
 	assert.equal(said({ unnamed: ["Publish the tool"] }), `${m.pu_waits_unnamed({ what: "Publish the tool" })} · ${latest}`);
 	assert.deepEqual([waitWords({ link: `train:${train}`, name: train }), waitWords({ link: "car:1234567", name: "Publish the tool", unnamed: true }), waitWords({ link: "car:abcdef0", name: "APP-12" })], [m.pu_item_train({ what: train }), m.pu_item_unnamed({ what: "Publish the tool" }), m.pu_item({ what: "APP-12" })]);
+	assert.equal(metWords({ what: `train:${train} landed`, at: now, name: train }), m.pu_met_landed({ name: `${m.role_train()} ${train}` }));
 	assert.deepEqual([m.pu_waits_train({ what: train }, zh), m.pu_item_train({ what: train }, zh), m.pu_waits_unnamed({ what: "X" }, zh)], ["等火車 2027-01-01-a 完成", "火車 2027-01-01-a 完成", "等「X」要的結果"]);
 });
 
