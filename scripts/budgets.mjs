@@ -44,7 +44,7 @@ export function measureBudgets(dir) {
 	const { eager, chunks, css } = pageAssets(dir);
 	const assets = join(dir, 'assets');
 	assert.ok(chunks.length && css.length, 'expected lazy JavaScript chunks and stylesheets');
-	// ADE's own page (gui/ade.ts, and the sheets gui/ade*.css) loads only in that mode, as Zen's theme does: a row of its own. Its ceiling went from 100,500 to 102,000 for the documents in the conversation, the line of 留到早上 and the order of the list (12/31), and to 103,500 when the door of paused work and the rows of the ship list came together in it (1/2).
+	// ADE's own page (gui/ade.ts, and the sheets gui/ade*.css) loads only in that mode, as Zen's theme does: a row of its own. Its ceiling went from 100,500 to 102,000 for the documents in the conversation, the line of 留到早上 and the order of the list (12/31), to 103,500 when the door of paused work and the rows of the ship list came together in it (1/2), and to 105,500 for the line at the list's foot with its menu 更多 (1/3).
 	// The context breakdown is a second lazy boundary: not even entering ADE loads this sheet.
 	const ade = [...chunks, ...css].filter(name => /^ade(?!menu)/.test(name)), loaded = [...chunks, ...css].filter(name => /^loaded-/.test(name));
 	// So is the page of his rules and preferences (gui/rules.ts).

@@ -60,10 +60,10 @@
     "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
   },
   "ade": {
-    "ceiling": 103500,
-    "raw": 103269,
-    "gz": 34721,
-    "sha": "eb76e6dab14e6d7caf0d728eebe2f67171c5b7d5"
+    "ceiling": 105500,
+    "raw": 104151,
+    "gz": 34866,
+    "sha": "4c77f0177804fc8d4babefc1949d6da3c4324ce6"
   },
   "need": {
     "ceiling": 22000,
