@@ -714,6 +714,28 @@ test("Escape shuts the pane that stands over a page or the toolbox first, wherev
 	}
 });
 
+test("on a phone Escape goes to the page before the pane that was left open under it", async (t) => {
+	const w = await withPage(t, "phone", ".ru-page");
+	await w.open();
+	await w.enter();
+	page.focused = undefined;
+	assert.equal(w.ade.escape(), true);
+	assert.equal(w.there(), false);
+});
+
+test("the question in a row leads to its conversation as 看對話 does; a press that opens either in a new tab changes nothing here", async (t) => {
+	for (const link of ["a.pz-line", ".pz-talk"]) for (const width of ["near", "full"] as const) {
+		const w = await withPage(t, width, ".ru-page");
+		await w.enter();
+		link === ".pz-talk" ? await w.opened("sample-answer") : await w.open();
+		const el = w.part(link) as unknown as { onclick(e: object): void };
+		for (const key of ["metaKey", "ctrlKey", "shiftKey"]) el.onclick({ [key]: true });
+		assert.deepEqual([w.shown(), w.there()], [true, true], `${width} ${link}: a new tab`);
+		w.part(link).click();
+		assert.deepEqual([w.shown(), w.there()], [width === "full", false], `${width} ${link}`);
+	}
+});
+
 test("看對話 shows the conversation though its address is there already and a page or the toolbox is over it", async (t) => {
 	for (const width of ["middle", "near", "full"] as const) for (const name of Object.keys(TWO_COLUMNS) as (keyof typeof TWO_COLUMNS)[]) {
 		const w = await withPage(t, width, name), row = w.rowOf("sample-his");

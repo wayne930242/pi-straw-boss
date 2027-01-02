@@ -226,8 +226,10 @@ export function createPage(io: PageIo) {
 			if (capture) return void (zenOn() && io.zen()?.escape(e) && e.stopPropagation());
 			if (zenOn()) return; // the layer's in the capture phase, or the terminal's own: the page goes up no route from Zen
 			e.preventDefault();
-			if (io.panels()?.stack.close() || current.view === "map") return;
-			current.view === "settings" ? io.leaveSettings() : inAde() ? io.ade?.()?.escape() : io.go(upOf(drawn()));
+			if (io.panels()?.stack.close()) return;
+			if (current.view === "settings") io.leaveSettings();
+			else if (inAde()) io.ade?.()?.escape(); // at its start too: what is open over it has no route
+			else if (current.view !== "map") io.go(upOf(drawn()));
 		},
 		/** The Zen companion's session whose log the stream sends (none: the route's). */
 		watchLog(key: string | null) {
