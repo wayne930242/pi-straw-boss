@@ -4,8 +4,8 @@ export const PUSH_STATES = ["off", "asking", "again", "turning", "on", "failed",
 type Demo = (typeof PUSH_STATES)[number];
 const KEY = "BDemo123", never = () => new Promise<never>(() => {});
 
-/** True where the address asks for a state: the page then is a phone's, and opens its settings. `press` presses the row's button. */
-export function pushFromUrl(search: string, press: () => void): boolean {
+/** True where the address asks for a state: the page then is a phone's, and opens its settings. `press` presses the row's button, and says whether that could be done: the row has no button before its first answer, and the settings none before they are shown. */
+export function pushFromUrl(search: string, press: () => boolean): boolean {
 	const asked = new URLSearchParams(search).get("push");
 	if (asked === null) return false;
 	const state: Demo = PUSH_STATES.find((s) => s === asked) ?? "off", pressed = ["asking", "again", "turning", "failed"].includes(state);
@@ -20,12 +20,14 @@ export function pushFromUrl(search: string, press: () => void): boolean {
 	}
 	Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: state === "unable" ? undefined : box });
 	const real = globalThis.fetch, reply = (status: number, body: object) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-	Object.assign(globalThis, { Notification: Notice, PushManager: class {}, caches: { open: async () => ({ put: async () => {} }), delete: async () => true }, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+	// A browser's `caches` is a getter: an assignment to it throws.
+	Object.defineProperty(globalThis, "caches", { configurable: true, value: { open: async () => ({ put: async () => {} }), delete: async () => true } });
+	Object.assign(globalThis, { Notification: Notice, PushManager: class {}, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
 		const path = /api\/push(\/on|\/off)?$/.exec(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
 		if (!path) return real(input, init);
 		if (state === "unpaired") return reply(403, { error: "local_only" });
 		if (path[1]) return reply(200, { on: (on = path[1] === "/on") });
-		if (toPress) (toPress = false), setTimeout(press, 0);
+		if (toPress) (toPress = false), setTimeout(function again() { press() || setTimeout(again, 200); }, 0);
 		return reply(200, { key: KEY, on });
 	} });
 	return true;

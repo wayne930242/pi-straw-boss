@@ -526,11 +526,11 @@ test("the demo draws each state of the row by the real row", async (t) => {
 	assert.deepEqual([...PUSH_STATES], Object.keys(words));
 	for (const state of PUSH_STATES) {
 		const p = await phone(t);
-		assert.equal(pushFromUrl(`?push=${state}`, () => void p.group.querySelector("#push")?.click()), true);
+		assert.equal(pushFromUrl(`?push=${state}`, () => (p.group.querySelector("#push")!.click(), true)), true);
 		await p.open();
 		await new Promise((r) => setTimeout(r, 20));
 		await tick();
 		assert.equal(p.row()[1], words[state], state);
 	}
-	assert.equal(pushFromUrl("?ade", () => {}), false);
+	assert.equal(pushFromUrl("?ade", () => true), false);
 });
