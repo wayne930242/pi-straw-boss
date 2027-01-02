@@ -7,9 +7,12 @@ import { leadOf, leadProject } from "./lead.ts";
 import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
 import { candidates, handovers, lastWriters, mainsOf, selectMains, successorOf } from "./peertargets.ts";
-import { keepAnswer } from './parkboss.ts';
-import { KEPT_FOR_HIM } from './waitparking.ts';
-import { parkedRoles } from './roles.ts';
+import { wakeAway } from './away.ts';
+import { hisWords, noteAsked, pausedPeer } from './peerwake.ts';
+import { ReviveRefused } from './revive.ts';
+import type { Sleeping } from './roles.ts';
+import { line } from './safetext.ts';
+import { memoryCritical } from './server/loadsampler.ts';
 import { sending } from "./commandmail.ts";
 import { commandOwner } from "./seat.ts";
 import { checkReleasePair, liveReleaser } from "./release.ts";
@@ -37,10 +40,15 @@ const HAS: ReadonlySet<Role | undefined> = new Set<Role | undefined>(["member", 
 export interface PeerDeps extends Pick<Reach, "post" | "read" | "openTower"> {
 	/** The membership's refresh: reads the broker's record of the tab's main and the live sessions again. */
 	sync: () => Promise<void>;
+	/** A teammate's turn, which wakes nobody here. */
+	remote: () => boolean;
+	/** Has the server look at the paused mains now. */
+	sweep: () => void;
+	critical?: () => Promise<boolean>;
 }
 
 /** Returns the registration, made once at the join (a joined session's tools come then); the active set follows the role at every run's start. */
-export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, read, openTower, sync }: PeerDeps): () => void {
+export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, read, openTower, sync, remote, sweep, critical = () => memoryCritical() }: PeerDeps): () => void {
 	let registered = false;
 	pi.on("before_agent_start", () => {
 		if (!registered) return;
@@ -116,6 +124,20 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 		if (hit.length > 1) throw new Error(`${hit.length} mains match "${of}". Use the full session ID from board_read or a unique tab ID. Matches: ${candidates(hit)}.`);
 		return { id: hit[0]!.id, what: `the main of tab ${hit[0]!.tab.label}` };
 	};
+	/** A paused main reopens with the message. The boss's words of this turn make it his press (away.ts `wakeAway`). */
+	const wake = async (asleep: Sleeping, message: string, quote: string | undefined) => {
+		const { session, boss, name: called } = asleep.park, held = s.command?.held(), name = line(pi.getSessionName() || s.ownName || me().slice(0, 8)).slice(0, 26), at = cfg.now();
+		const said = quote === undefined ? undefined : s.command!.quote(quote), words = said ? hisWords(held ? 'the command center' : name, said, quote!, held ? 'the main' : name, message) : message.trim();
+		const mark = said && held ? sending(guiDir, me(), { id: session, name: called }, words, at) : undefined;
+		let done: ReturnType<typeof wakeAway>;
+		try { done = wakeAway(guiDir, session, { by: mark ? me() : `main ${name} (session ${me()})`, words, press: !!said, ...(mark && { dlv: mark.dlv }), critical: !!said && await critical() }, at); }
+		catch (error) { throw error instanceof ReviveRefused ? new Error(`Not opened, nothing kept: ${error.message}`) : error; }
+		if (!done) throw new Error('The pause ended meanwhile. Nothing sent: call again.');
+		mark?.sent();
+		noteAsked(guiDir, me(), asleep, at);
+		if (said) sweep();
+		return { content: [{ type: 'text' as const, text: `${done.text} It reads your message in its first turn, and sb tells you once when it is open or could not be opened.${said || !done.text.includes('device is red') ? '' : ' If the boss told you in this turn to wake it, his words as quote open it now.'}${boss?.card && said ? ` ${boss.card} stays open. If his words answer it, settle it with boss_wait_ask using quote and where.` : ''}` }], details: { to: 'main' as To, id: session, name: called, status: done.status as string, ask: false } };
+	};
 	return () => {
 		if (registered) return;
 		registered = true;
@@ -126,24 +148,18 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 				if (!(TARGETS as readonly string[]).includes(to)) throw new Error(`to is ${TARGETS.join(", ")}, not ${JSON.stringify(to)}`);
 				if (!message.trim()) throw new Error("The message is empty");
 				if (of !== undefined && to !== "main") throw new Error("of names a main: use it with to: main");
-				const parked = quote !== undefined && to === 'main' && of && s.command?.held() ? parkedRoles(guiDir) : [];
-				const named = parked.filter(r => r.park.name === of?.trim());
-				const asleep = parked.find(r => r.park.session === of?.trim()) ?? named[0];
-				if (asleep && asleep.park.session !== of?.trim() && (named.length > 1 || (await read()).sessions.some(x => x.name === of?.trim() && x.id !== asleep.park.session))) throw new Error('Ambiguous name. Use the full session ID.');
-				const target = asleep ? { id: asleep.park.session, what: 'the parked main' } : await resolve(to, of?.trim());
+				const who = to === "main" ? of?.trim() : undefined, main = role() === "main" && !s.remoteOrigin && !remote() && !s.openedBy?.startsWith("link:");
+				if (quote !== undefined && (!who || ask || !main)) throw new Error("A quote goes from a main to one named main, without asking for a reply");
+				const asleep = who && main ? await pausedPeer(guiDir, who, quote !== undefined, read) : undefined;
+				if (asleep && ask) throw new Error(`${line(asleep.park.name)} is paused and answers no ask: leave ask out, and say in the message whom to answer. Nothing sent.`);
+				if (asleep) return wake(asleep, message, quote);
+				if (quote !== undefined && !s.command?.held()) throw new Error(`No paused main goes by ${JSON.stringify(who)}. Only the command center passes a quote to an open one: leave quote out.`);
+				const target = await resolve(to, of?.trim());
 				if (target.id === me()) throw new Error(`${target.what} is you: nothing to send`);
 				const name = (await read()).sessions.find((x) => x.id === target.id)?.name ?? target.id;
 				let receipt: ReturnType<typeof sending> | undefined;
 				if (quote !== undefined) {
-					if (to !== "main" || !of || ask || !s.command?.held()) throw new Error("Only the command center passes a quote to one named main without asking for a reply");
-					const { at, part } = s.command.quote(quote);
-					message = `The boss's words through the command center at ${new Date(at).toISOString()}${part ? " (part of a longer message)" : ""}: ${JSON.stringify(quote)}\nOnly those words carry his decision, within their scope. No new permission. From the main: ${message}`;
-					if (asleep) {
-						const card = asleep.park.boss?.card;
-						const kept = keepAnswer(guiDir, asleep, me(), message, cfg.now());
-						if (!kept) throw new Error('The parked wait changed. Check the board; nothing sent.');
-						return { content: [{ type: 'text', text: `Kept for ${asleep.park.name}${kept === 'held' ? `. ${KEPT_FOR_HIM}` : '; wake requested. Delivery not yet confirmed.'}${card ? ` ${card} stays open. If his words answer it, settle it with boss_wait_ask using quote and where.` : ''}` }], details: { to, id: target.id, name: asleep.park.name, status: 'queued', ask: false } };
-					}
+					message = hisWords("the command center", s.command!.quote(quote), quote, "the main", message);
 					receipt = sending(guiDir, me(), { id: target.id, name }, message, cfg.now());
 				}
 				const result = await post(target.id, message, "call_peer", receipt ? "command-out" : to === "main" && of === undefined ? "tab" : to, ask === true, undefined, undefined, receipt ? { dlv: receipt.dlv } : {});

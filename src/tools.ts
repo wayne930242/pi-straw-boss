@@ -25,6 +25,7 @@ import { handoff as deliverHandoff, type Delivery } from './transfer/handoff.ts'
 import { gatherDead, ReviveRefused, revivedText, rowLine, sessionsDir } from "./revive.ts";
 import { closedOutLines } from "./closeout.ts";
 import { awayOf, wakeByTower } from "./away.ts";
+import { hisWords } from "./peerwake.ts";
 import { foldLine } from "./parkboard.ts";
 import { leadAsk } from "./lead.ts";
 import type { Reach } from "./reach.ts";
@@ -85,6 +86,7 @@ export const reviveParameters = () => Type.Object({
 	action: Type.Union([Type.Literal("list"), Type.Literal("revive")], { description: "list (default) or revive." }),
 	session: Type.Optional(Type.String({ description: "With revive: the session's id, an id prefix of 8 or more characters, or its name, as list shows it." })),
 	reason: Type.Optional(Type.String({ description: "With revive: one line, why you revive it (the main reads it in its handoff)." })),
+	quote: Type.Optional(Type.String({ description: "The boss's verbatim words to you in this turn that wake a put-away main: it opens now, also one he paused." })),
 });
 
 /** `boss_close_main` (docs/specs/2026-11-23-tower-close-panes.md): its description and parameters, the same for a tower session and a tower run (runmode.ts proxies the latter to the server). */
@@ -352,14 +354,16 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 		// Tower only (and a local tower run, through the server): bring a dead main of this workspace back as itself.
 		addReviveMain() {
 			const open = towerOpener();
-			tool("boss_revive_main", REVIVE_DESCRIPTION, reviveParameters(), async ({ action, session, reason }) => {
+			tool("boss_revive_main", REVIVE_DESCRIPTION, reviveParameters(), async ({ action, session, reason, quote }) => {
 				if ((action ?? "list") === "list") {
 					const rows = (await gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true })).filter((r) => r.verdict.state !== "closed" && r.verdict.state !== "parked"), fold = foldLine(awayOf(guiDir, cfg.now(), undefined, s.at.workspaceId), cfg.now());
 					return { text: [rows.length ? rows.map((r) => `- ${rowLine(r, cfg.now())}`).join("\n") : "No main or train of this workspace has a role record.", ...closedOutLines(guiDir, s.at.workspaceId, cfg.now()), ...(fold ? [`${fold} (board_read only:"waits")`] : [])].join("\n"), details: rows.map((r) => ({ session: r.session, name: r.name ?? null, state: r.verdict.state, reason: r.verdict.reason })) };
 				}
 				if (!session || !reason) throw new Error("revive needs session and reason");
+				if (quote !== undefined && (link.remoteScope() || !s.command)) throw new Error("A teammate's turn has no words of the boss to quote");
+				const by = `tower ${s.ownName || me()}`, words = quote === undefined ? undefined : hisWords(by, s.command!.quote(quote), quote, by, reason);
 				try {
-					const waking = s.remoteOrigin ? undefined : wakeByTower(guiDir, session, reason, { by: `tower ${s.ownName || me()}`, workspace: s.at.workspaceId }, cfg.now(), () => gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true }));
+					const waking = s.remoteOrigin ? undefined : wakeByTower(guiDir, session, reason, { by, workspace: s.at.workspaceId, words }, cfg.now(), () => gatherDead({ stateDir: guiDir, run: cfg.run, now: cfg.now(), sessions: () => s.c.listSessions(), root: sessionsDir(cfg.env), workspace: s.at.workspaceId, allNotes: true }));
 					const woke = waking && await waking; // no wait before the revive's queue when nothing put away is named (RVR-F005)
 					if (woke) return { text: woke.text, details: woke };
 					const done = await open.revive({ session, reason, ...(s.remoteOrigin ? { origin: s.remoteOrigin } : {}) });

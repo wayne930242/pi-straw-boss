@@ -17,12 +17,11 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	let release: (() => void) | undefined, rotating = false, asking = false;
 	const typedHere = new Map<string, number>();
 	const typed = async ({ text, at }: { text: string; at?: number }) => {
-		if (release && text) typedHere.set(text, at ?? cfg.now());
-		else if (at !== undefined && !s.remoteOrigin) {
-			// The submitting editor witnessed the line while we held the seat. It only became a message now.
-			const owner = commandOwner(guiDir, cfg.now());
-			if (!owner || owner === me()) return;
-			const mark = sending(guiDir, me(), { id: owner }, text, at, true);
+		// The submitting editor witnessed the line while we held the seat. It only became a message now.
+		const owner = !release && at !== undefined && !s.remoteOrigin ? commandOwner(guiDir, cfg.now()) : undefined;
+		if (!owner || owner === me()) { if (text) typedHere.set(text, at ?? cfg.now()); } // also without the seat: his words to this main wake a paused one (callpeer.ts)
+		else {
+			const mark = sending(guiDir, me(), { id: owner }, text, at!, true);
 			if (await forward(owner, text, 'command-in', mark.dlv)) mark.sent();
 		}
 	};
@@ -109,10 +108,11 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 			if (text) return typed(text);
 			return receive(message);
 		},
+		/** His words of this turn, typed in this pane, or else brought to the command center. `local`: the former alone, by the seat's holder, which settles a card. */
 		quote(text: string, local = false) {
 			const witnessed = (messages: Map<string, number>) => [...messages].reverse().flatMap(([line, at]) => ((kind) => (kind ? [{ at, part: kind === "part" }] : []))(quoted(line, text)))[0];
 			const found = witnessed(typedHere) ?? (local ? undefined : witnessed(inbox));
-			if (!release || !found || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn, whole sentences or lines only: a cut one can say the opposite");
+			if (local && !release || !found || s.remoteOrigin) throw new Error("Quote the boss's verbatim words typed in this pane this turn, whole sentences or lines only: a cut one can say the opposite");
 			if (local) {
 				const now = seat.read(), mark = fingerprint(text) + (found.part ? PART : ""), marks = now.turn?.split(" ") ?? [];
 				if (!marks.includes(mark)) seat.write({ ...now, turn: [...marks, mark].join(" ") }); // two calls of one turn each keep theirs
