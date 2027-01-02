@@ -10,6 +10,7 @@ const { KEYS } = await import("../gui/prefs.ts");
 const { mountNotify } = await import("../gui/notify.ts");
 const { audio } = await import("../gui/audio.ts");
 const { useSounds } = await import("../gui/themesounds.ts");
+const { m } = await import("../gui/sentences.ts");
 // The page's one playback core is replaced by recorders: what notify asks of it is what these tests read.
 const played: string[] = [], volumes: [string, number][] = [];
 const fallbacks: (string | undefined)[] = [];
@@ -176,6 +177,45 @@ test("Zen Link reminders need permission, the browser preference and an absent r
 	} finally {
 		Object.assign(globalThis, { Notification: old });
 		Object.assign(page, { hidden, focus });
+	}
+});
+
+// Android's Chrome has Notification and its permission, but the page may not make one itself: the constructor throws.
+test("where the page may not show a notification itself, an alert goes on as without one, and the setting says so", () => {
+	const old = globalThis.Notification, { hidden } = page;
+	let tried = 0;
+	class Note { static permission = "granted"; constructor() { tried++; throw new TypeError("Illegal constructor"); } }
+	Object.assign(globalThis, { Notification: Note });
+	page.hidden = true;
+	try {
+		const r = rig({ [KEYS.effects]: "1" });
+		r.n.signal([alert("waiting"), alert("done")]);
+		r.n.remind(alert("waiting"));
+		assert.equal(played.length, 1, "the clip once");
+		assert.equal(tried, 1, "it is not tried again");
+		assert.equal(r.els["remind-note"]!.textContent, m.remind_unsupported());
+		assert.equal(r.els.remind!.dataset.state, "blocked");
+	} finally {
+		Object.assign(globalThis, { Notification: old });
+		page.hidden = hidden;
+	}
+});
+
+test("his permission is not asked for where the page may not show a notification itself", async () => {
+	const old = globalThis.Notification;
+	let asked = 0, works = false;
+	class Note { static permission = "default"; static requestPermission = async () => void asked++; constructor() { if (!works) throw new TypeError("Illegal constructor"); } close() {} }
+	Object.assign(globalThis, { Notification: Note });
+	try {
+		const phone = rig();
+		await phone.els.remind!.onclick!();
+		assert.equal(asked, 0);
+		assert.equal(phone.els["remind-note"]!.textContent, m.remind_unsupported());
+		works = true;
+		await rig().els.remind!.onclick!();
+		assert.equal(asked, 1, "a computer's browser asks");
+	} finally {
+		Object.assign(globalThis, { Notification: old });
 	}
 });
 
