@@ -68,15 +68,15 @@ const view = ({ from: _f, span: _s, yes: _y, words: _w, pid: _p, started: _st, b
 const plain = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim();
 const bare = (text: string) => plain(text).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 const cut = (text: string) => ((t) => (t.length > 200 ? `${t.slice(0, 199).join("")}…` : t.join("")))(Array.from(plain(text)));
-const MAC = /(?<![a-z])mac(?:book|s)?(?![a-z])|computer|laptop|screen|電腦|筆電|螢幕/iu, ASKS = /[?？]|嗎|呢|要不要|是否/u, REFUSES = /^(?:不|別|先不|等一下|晚點|(?:no|not|don['’]?t|wait)(?![\p{L}\p{N}]))/iu;
-/** Why words that are all he said there lend nothing: they answered something else, or begin with a refusal. */
+const MAC = /(?<![a-z])mac(?:book|s)?(?![a-z])|computer|laptop|screen|電腦|筆電|螢幕/iu, ASKS = /[?？]|嗎|呢|要不要|是否/u, REFUSES = /^(?:不|別|先不|等一下|晚點|(?:no|not|don['’]?t|wait)(?![\p{L}\p{N}]))|不行|不可以|不能|不要|先別|沒辦法|(?<!\p{L})(?:not (?:now|yet)|can['’]?t|cannot)(?!\p{L})/iu;
+/** Why words that are all he said there lend nothing: they answered something else, or refuse. */
 function whyNot({ via, mac, about, text }: Words): string | undefined {
 	if (via !== "typed" && !mac) return `that was his answer to a card that did not ask for his Mac${about ? `, «${cut(about)}»` : ""}`;
 	if (via === "typed" && about !== undefined && !MAC.test(about)) {
 		if (ASKS.test(about)) return `that was his answer to another question, «${cut(about)}»`;
 		if (!MAC.test(text)) return "neither they nor what he answered names his Mac";
 	}
-	return REFUSES.test(bare(text)) ? "they begin with a refusal" : undefined;
+	return REFUSES.test(bare(text)) ? "they refuse" : undefined;
 }
 
 export function createLoans(d: LoanDeps) {

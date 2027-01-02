@@ -484,7 +484,7 @@ test("his words lend only as an answer about his Mac that is no refusal, and the
 	const no = async (text: string, more: Partial<Words>, why: RegExp) => { const r = await lend(text, more); assert.equal(r.ok, false, text); assert.match(String(r.error), why); assert.ok(String(r.error).includes(`«${text}»`), String(r.error)); };
 	await no("好", { about: "Shall I push the release branch?" }, /another question.*push the release branch/);
 	await no("好", { about: "I push the release branch now." }, /names his Mac/);
-	for (const text of ["不行，我在用", "別用", "先不要", "等一下", "晚點再說", "No, I need it", "not now", "Don't", "don’t", "wait a bit"]) await no(text, { via: "answer", about: "May I use your Mac?", mac: true }, /refus/);
+	for (const text of ["不行，我在用", "別用", "先不要", "等一下", "晚點再說", "No, I need it", "not now", "Don't", "don’t", "wait a bit", "現在不行", "今天可能不行", "Sorry, not now"]) await no(text, { via: "answer", about: "May I use your Mac?", mac: true }, /refus/);
 	await no("不可以", { about: "可以借用電腦嗎？" }, /refus/);
 	assert.equal(w.loan(), undefined);
 	for (const [text, more] of [["好", { about: "可以借用你的電腦 80 分鐘嗎？" }], ["我出門了，電腦給你用", { about: "All tests are green." }], ["Now is fine", { via: "answer", about: "May I?", mac: true }]] as [string, Partial<Words>][]) assert.equal((await lend(text, more)).ok, true, text);
