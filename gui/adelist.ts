@@ -243,7 +243,7 @@ export function mountList({ flips, plain, away = () => undefined, show = () => {
 		stale = false;
 		if (free || !held() || !listing.known.length) return next;
 		const fresh = new Map(next.known.map((l) => [l.id, l]));
-		const keep = (l: Line): Line => ((now) => (!now ? l : l.kind === "project" ? { ...now, say: l.say } : { ...now, sub: l.sub }))(fresh.get(l.id));
+		const keep = (l: Line): Line => ((now) => (!now ? { ...l, here: undefined } : l.kind === "project" ? { ...now, say: l.say } : { ...now, sub: l.sub }))(fresh.get(l.id));
 		const same = { ...listing, top: listing.top.map(keep), rows: listing.rows.map(keep), known: next.known };
 		stale = places(same) !== places(next);
 		return same;
