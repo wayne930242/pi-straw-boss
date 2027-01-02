@@ -216,7 +216,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 		if (!words) return;
 		const { plain } = o, same = (m: Missed, from: string, text: string) => !m.broker && m.from === from.slice(0, 80) && m.text === text;
 		if (o.said !== undefined && plain) updateLedger(dir, file, now, l => { l.missed = l.missed.filter(m => !same(m, plain.from, plain.text) && !same(m, o.by, plain.text)); });
-		if (!readLedger(dir, file, session).missed.some(m => same(m, o.by, words))) noteMissed(dir, file, now, o.by, words, o.receipt?.(), false, undefined, his);
+		if (!readLedger(dir, file, session).missed.some(m => same(m, o.by, words))) noteMissed(dir, file, now, o.by, words, o.receipt?.(), false, undefined, o.said !== undefined);
 	};
 	const red = redNow(dir, now);
 	let already = false, critical = red && !!o.critical, free = his, barred = false, stale = false, asked = now;
