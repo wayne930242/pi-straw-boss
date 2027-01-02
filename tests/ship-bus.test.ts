@@ -630,6 +630,26 @@ test("merged by hand while its first check runs, and that is red: the base is re
 test("squashed by hand it counts as merged by hand: the base is read with what it brought", async () => {
 	const seen: string[] = [];
 	await open({ agent: ({ brief, cwd }) => { const [, from, to] = /git diff (\S+) (\S+)/.exec(brief)!; seen.push(git(cwd, "diff", "--name-only", from!, to!)); return OK; } });
+test("merged by hand and red in its first check while an urgent one waits: the base is read, then that one gets in", async () => {
+	for (const how of ["merged", "squashed", "killed"]) {
+		if (how !== "merged") w.close();
+		await open({ ship: { gate: ["check", "test"] }, play: () => "held" });
+		const a = w.branch(...A);
+		assert.ok((await w.call({ cwd: a.dir })).ok);
+		await w.settle();
+		if (how !== "squashed") w.hand(a.head); else w.push({ "a.txt": "two\n" }, "change fix/a (#1)");
+		await w.entry("fix/now", { "n.txt": "1\n" }, { urgent: "login is down", session: "main-2" });
+		let n = 0;
+		w.killAt = (e) => ++n > 40 || (how === "killed" && e.ev === "join");
+		w.play = GREEN;
+		w.release("check", { code: 1, out: "error\n" });
+		await w.settle();
+		if (how === "killed") { assert.ok(w.dead); w.restart(); await w.settle(); }
+		assert.equal(w.dead, false, `it goes round: ${w.kinds()}`);
+		assert.deepEqual([w.state.versions.map((v) => [v.places.map((p) => p.place), v.unchecked]), w.state.holds], [[[[1], true], [[], undefined], [[2], undefined]], {}], w.kinds());
+	}
+});
+
 	await w.call({ do: "hold", role: "boss" });
 	await w.entry(...A);
 	w.push({ "a.txt": "two\n" }, "change fix/a (#12)");
