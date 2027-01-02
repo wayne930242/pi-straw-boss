@@ -14,7 +14,7 @@ export interface Switch { on(): boolean; volume(): number; set(on: boolean): voi
 export function mountNotify(open: (a: Alert) => void, waitingUrl = pageThemes().standard.sounds!.waiting!): Notifier {
 	const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 	const remindBtn = $<HTMLButtonElement>("remind");
-	const can = typeof Notification !== "undefined";
+	let can = typeof Notification !== "undefined";
 	let remind = prefs.get("remind");
 	const draw = () => {
 		const perm = can ? Notification.permission : "denied";
@@ -26,8 +26,18 @@ export function mountNotify(open: (a: Alert) => void, waitingUrl = pageThemes().
 		// The state in a word (the button's text; the Standard view adds a dot, the Geek view brackets), never by colour alone.
 		remindBtn.textContent = { off: m.state_off, on: m.state_on, blocked: m.state_blocked, ask: m.state_ask }[remindBtn.dataset.state as "off"]();
 	};
+	/** A notification of the page's own. Android's Chrome has the class and the permission but refuses this (only a service worker may there): known from the first refusal on. */
+	const make = (title: string, o?: NotificationOptions): Notification | undefined => {
+		try {
+			return new Notification(title, o);
+		} catch {
+			can = false;
+			draw();
+		}
+	};
 	remindBtn.onclick = async () => {
-		if (remind && can && Notification.permission === "default") await Notification.requestPermission().catch(() => {});
+		// Before the permission one shows nothing, so it tells whether asking for it is of any use.
+		if (remind && can && Notification.permission === "default") make("")?.close(), can && await Notification.requestPermission().catch(() => {});
 		else prefs.set("remind", (remind = !remind));
 		draw();
 	};
@@ -60,8 +70,8 @@ export function mountNotify(open: (a: Alert) => void, waitingUrl = pageThemes().
 	/** The system notification of an alert, while the page is hidden or unfocused and Remind is on and allowed. */
 	function notice(a: Alert, k: NoticeKind) {
 		if (!remind || !can || Notification.permission !== "granted" || (!document.hidden && document.hasFocus())) return;
-		const n = new Notification(a.name, { body: a.trust ? m.trust_reminder() : { waiting: m.notify_waiting, error: m.notify_error, done: m.notify_done }[k]({ note: a.note ?? "" }).trim(), tag: a.key, icon: document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href, silent: k !== "waiting" }); // only a question may make the system beep: a failure or a finish is a quiet notice
-		n.onclick = () => (window.focus(), n.close(), open(a));
+		const n = make(a.name, { body: a.trust ? m.trust_reminder() : { waiting: m.notify_waiting, error: m.notify_error, done: m.notify_done }[k]({ note: a.note ?? "" }).trim(), tag: a.key, icon: document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href, silent: k !== "waiting" }); // only a question may make the system beep: a failure or a finish is a quiet notice
+		if (n) n.onclick = () => (window.focus(), n.close(), open(a));
 	}
 	draw();
 	return {

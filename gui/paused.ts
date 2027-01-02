@@ -110,6 +110,8 @@ export function mountPaused({ shut, talk: toTalk, post: send = post, now = Date.
 		copy.onclick = () => void copyText(r.command!);
 		return [h("code", { class: "pz-cmd" }, r.command), copy];
 	};
+	/** A link to a conversation; one that opens in a new tab or window changes nothing here. */
+	const leads = (e: MouseEvent) => void (e.metaKey || e.ctrlKey || e.shiftKey || (covered() && close(), toTalk?.()));
 	/** The second line: what he must answer leads to its conversation. */
 	const lineOf = (r: AwayRow) => {
 		const words = pauseLine(r, now());
@@ -117,7 +119,7 @@ export function mountPaused({ shut, talk: toTalk, post: send = post, now = Date.
 		if (!r.need) return [hc("span", "pz-line", words)];
 		const a = hc("a", "pz-line", words);
 		aim(a, sessionRoute(r));
-		a.onclick = () => void (covered() && close(), toTalk?.());
+		a.onclick = leads;
 		return [a];
 	};
 	function fill(r: AwayRow) {
@@ -191,7 +193,7 @@ export function mountPaused({ shut, talk: toTalk, post: send = post, now = Date.
 			r.hold?.why ? fact(m.pu_reason(), cut(r.hold.why, 300)) : null, l?.mail ? fact(m.pu_mail(), l.mail === 1 ? m.pu_mail_one() : m.pu_mail_n({ n: l.mail })) : null, fact(m.pu_project(), cut(r.project, 60)));
 		const talk = hc("a", "pz-talk", m.pu_talk());
 		aim(talk, sessionRoute(r));
-		talk.onclick = () => void (covered() && close(), toTalk?.());
+		talk.onclick = leads;
 		const words = l ? [h("h4", null, m.pu_last()), h("p", { class: "pz-answer" }, l.answer ? cut(l.answer, 2000) : m.board_away_silent()),
 			...(l.todos.length ? [h("h4", null, m.pu_todos()), h("ul", { class: "pz-todos" }, ...l.todos.map((t) => h("li", { "data-done": String(t.status === "completed") }, `#${t.id} ${cut(t.subject)}`)))] : [])] : [h("p", { class: "pz-answer", role: "status" }, got?.error ?? m.board_away_reading())];
 		swap(read, [h("h3", { class: "pz-title", tabindex: "-1" }, cut(r.name, 120)), state, ...command(r), card, facts, talk, ...words]);

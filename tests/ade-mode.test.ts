@@ -90,4 +90,7 @@ test("Escape in ADE is ADE's: it never goes up a route", () => {
 	const w = world("ade", "a/x"), key = { key: "Escape", defaultPrevented: false, isComposing: false, preventDefault() {}, stopPropagation() {} };
 	w.core.escape(key, false);
 	assert.deepEqual([w.escapes, w.path], [1, "a/x"]);
+	const start = world("ade");
+	start.core.escape(key, false);
+	assert.equal(start.escapes, 1, "also where no conversation is open: a page, the toolbox or the paused pane can be");
 });

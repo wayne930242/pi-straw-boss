@@ -1,3 +1,4 @@
+import { covered } from "./adelimits.ts";
 import type { LoadedTarget } from "../src/contracts/loaded.ts";
 import type { PackagePreview, ToolboxError, ToolboxRequest, ToolboxSearch, ToolboxView } from "../src/contracts/toolbox.ts";
 import { h, nodes } from "./dom.ts";
@@ -288,7 +289,7 @@ export function mountToolbox({ el, prefs, leave, target }: ToolDeps, send: Send 
 	}
 	function keys(e: KeyboardEvent) {
 		if (e.isComposing || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || closed) return;
-		if (e.key === "Escape") { e.preventDefault(); if (!back()) leave(); return; }
+		if (e.key === "Escape") { if (covered() && el.closest("[data-pane]")) return; /* the pane over it is first (ade.ts) */ e.preventDefault(); if (!back()) leave(); return; }
 		if (first) return;
 		if (e.key === "/" && e.target !== box) {
 			e.preventDefault(); if (kind === "updates") choose("packages"); detail = false; menu = undefined; draw("search"); return;
