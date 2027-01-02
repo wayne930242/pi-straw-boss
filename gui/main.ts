@@ -26,6 +26,7 @@ import { mountConnect } from "./connect.ts";
 import { MODAL, mountHotkeys } from "./hotkeys.ts";
 import { mountLinkBar } from "./linkbar.ts";
 import { mountLinkHome } from "./linkhome.ts";
+import { loanDoor } from "./loandoor.ts";
 import { mountMenus } from "./menu.ts";
 import { mapFrame } from "./mapframe.ts";
 import { mountNotify } from "./notify.ts";
@@ -89,6 +90,9 @@ function loadFocus() {
 	});
 }
 
+// His computer lent to an agent (`net.loan`): the line is a chunk of its own (loan.ts, loan.css), loaded with the first snapshot that has one, and drawn again with whatever moves its place.
+const showLoan = loanDoor(async () => (await Promise.all([import("./loan.ts"), import("./loan.css")]))[0].mountLoan, { net: () => core.latest, talk: () => ade?.talk(), open: (route) => (core.zenOn() ? core.leaveZen({ route }) : router.go(route)) });
+
 // ADE's own page, the list and what stands around the session view (ade.ts, ade.css), is a chunk of its own, fetched the first time the page is in ADE.
 const inAde = () => mode.now() === "ade";
 let ade: Ade | undefined, adeLoading: Promise<void> | undefined;
@@ -101,6 +105,7 @@ function showAde() {
 			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
 		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, away: (session) => focus?.away(session), terminal: (key) => focus?.terminal(key), go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: true, end }), info: { open: () => facts.contains("full"), show: () => focus?.details(true), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
 		showAde();
+		showLoan();
 		if (inAde()) focus?.refreshDetails();
 	});
 }
@@ -151,7 +156,7 @@ const withZen = (call: (z: Zen) => void) => {
 			menu: { language: { get: getLocale, names: localeNames, set: setLocale }, sound: { effects: { ...notify.sound.effects, try: host.menuSound.try, all: host.menuSound.all }, background: notify.sound.background } }, // the corner menu's rows act through the settings page's own switches
 			music: host.music, newest: core.newest, unsent: begun, updating: (text) => ((newBuild = text), banner(linkNow)),
 			leave: core.leaveZen, terminals, watch: core.watchLog, companions: host.companions, activity: host.activity, trains: host.trains, settings: core.openSettings, start: fixture?.start,
-		}), zen.runs(runDialogs), zen);
+		}), zen.runs(runDialogs), showLoan(), zen);
 	});
 	void zenLoading.then(call);
 };
@@ -232,13 +237,14 @@ function navigate(next: Route, before: Route) {
 	} else if (before.view === "settings") settings.hide();
 	panels?.turn();
 	showAde();
+	showLoan();
 }
 
 const leaveSettings = () => (depthOf(window.history.state) > 0 ? router.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
 const modal = () => document.querySelector(MODAL) !== null;
 // The page's face, route, stream state, and watch live in pagecore.ts, with what the page does when asked (open a session, an alert, a pane, leave or come back to Zen, Escape); this file gives it the parts (the DOM, the lazy chunks, the stream).
 const core = createPage({
-	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace()), leaveSettings, restart: () => started && stream.restart(),
+	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace(), showLoan()), leaveSettings, restart: () => started && stream.restart(),
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
 	panels: () => panels, withPanels, withFocus, ade: () => ade, go: (route, instead) => router.go(route, instead), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
 });
@@ -411,7 +417,7 @@ const stream = createStream({
 	clearTimeout: (id) => window.clearTimeout(id),
 	random: Math.random,
 	hidden: () => document.hidden,
-	onNet: (net) => (linkHome.net(net), core.snapshot(net), withBack((b) => b.net(net))),
+	onNet: (net) => (linkHome.net(net), core.snapshot(net), showLoan(), withBack((b) => b.net(net))),
 	onStatus: (next) => ((next.state !== "live" || next.problem) && back && withBack((b) => b.missed()), report(next)),
 	replaced: () => fetch("./", { cache: "no-store" }).then((r) => r.status === 403),
 });

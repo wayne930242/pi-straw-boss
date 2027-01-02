@@ -201,6 +201,11 @@ Every panel comes up from that bar and leaves it free. Swipe down on its top edg
 
 While another agent needs you, **See next** stands over the message box; one press goes to it. The todos and the monitors are one row until you open it. Messages you have queued stay in view above the message box, also while you type; press one to take it back into the box and edit it. With several queued, all of them come back at once. The bar goes while the keyboard is up, and your phone's Back shuts whatever lies on top.
 
+### Your Mac, lent to an agent
+
+While an agent uses your Mac by agreement, one line says so: who has it, and until about when. It stands at the top of the list in ADE (on a phone, above the bottom bar), in the header of Dashboard, and under the counts in Zen. Press it to read that agent's conversation.
+Past the expected time the line says that your Mac is still lent, and once the agent is done, since when it is free. Ten seconds after you click, type or touch on the page with that line in sight, it goes; **×** takes it away at once. After a run that failed or was stopped, your Mac may not be tidy, and the line stays until you press **×**.
+
 ### Rules and preferences
 
 When you tell an agent something like “open no new tickets for now”, sb notes it, and the other agents follow it too.

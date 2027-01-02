@@ -25,6 +25,7 @@ import { asksFromUrl } from "./demo-asks.ts";
 import { trainsFromUrl } from "./demo-trains.ts";
 import { linesFromUrl } from "./demo-lines.ts";
 import { machinesFromUrl } from "./demo-machines.ts";
+import { loanFromUrl } from "./demo-loan.ts";
 import { pausedFromUrl } from "./demo-paused.ts";
 import { needFromUrl } from "./demo-need.ts";
 import { rulesFromUrl } from "./demo-rules.ts";
@@ -179,6 +180,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	machinesFromUrl(net); // `?machines=<state>`: the unattended machines, in ADE (demo-machines.ts)
 	pausedFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net)), () => control.drop()); // `?paused=<state>`: paused work and its pane, in ADE (demo-paused.ts)
 	needFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?need=<state>`: the questions kept until the morning, in ADE (demo-need.ts)
+	loanFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?loan=<state>`: his computer lent to an agent, in every mode (demo-loan.ts)
 	kindsFromUrl(net); // `?kinds`: one unit of every kind (demo-kinds.ts)
 	asksFromUrl(net, Date.now()); // `?asks`: the open questions to the boss (demo-asks.ts)
 	const allyParam = new URLSearchParams(location.search).get("ally"), allyScenes = (allyParam ?? "").split(","); allyDemo(net.link!, allyParam, Date.now(), (ms, change) => void setTimeout(() => ((net = structuredClone(net)), change(net.link!), (net.link!.units[0]!.at = Date.now() - 5_000), current?.send("message", net)), ms)); // `?ally=idle|crashed|trust|held|closing|rerun|stale|long|gone|mate|units|teams`, a comma list (`ask,teams`): the states of the ci-box ally base's unit card (demo-ally.ts)

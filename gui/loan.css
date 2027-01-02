@@ -1,0 +1,70 @@
+/* The line «his Mac is lent to X» (gui/loan.ts): in ADE's list, above a phone's bar, in Dashboard's header, and under Zen's strip. Loaded with its chunk at the first `net.loan`. */
+.loan-said { position: fixed; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.loan { display: flex; align-items: flex-start; box-sizing: border-box; min-width: 0; color: var(--text); font: 13px/18px var(--sans); text-align: left; text-transform: none; letter-spacing: normal; }
+.loan-go { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; align-content: center; column-gap: 7px; flex: 1; box-sizing: border-box; min-width: 0; min-height: 30px; padding: 3px 8px; border-radius: 6px; color: inherit; text-decoration: none; }
+.loan-go[href]:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+.loan :is(.loan-go, .loan-x):focus-visible { outline: 2px solid var(--dim); outline-offset: -2px; }
+.loan-ico { display: flex; width: 16px; height: 16px; }
+.loan-ico svg { width: 16px; height: 16px; fill: currentColor; }
+/* One line: what no longer fits beside the title wraps under it, and is cut off whole. */
+.loan-words { display: flex; flex-wrap: wrap; column-gap: 8px; min-width: 0; height: 18px; overflow: hidden; }
+.loan-title { display: flex; min-width: 0; max-width: 100%; white-space: pre; }
+.loan-before, .loan-after { flex: none; }
+.loan-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.loan-done { white-space: nowrap; color: var(--dim); }
+.loan-join { display: none; }
+.loan-time { font-size: 12px; white-space: nowrap; color: var(--dim); }
+.loan-left { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dim); }
+.loan :is(.loan-done, .loan-time, .loan-left):empty, .loan-x[hidden] { display: none; }
+.loan-x { flex: none; width: 24px; height: 24px; margin: 3px 0 0; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--dim); font: 18px/1 var(--sans); cursor: pointer; }
+.loan:is([data-state="free"], [data-state="early"]) .loan-title { font-weight: 600; }
+.loan:is([data-state="free"], [data-state="early"]) .loan-in { display: none; }
+.loan[data-state="free"] .loan-ico { color: var(--ok); }
+.loan:is([data-state="early"], [data-state="late"]) .loan-ico { color: var(--gold); }
+.loan[data-state="later"] .loan-time { font-weight: 600; color: var(--text); }
+.loan[data-state="late"] .loan-time { font-weight: 600; color: var(--gold); }
+
+/* ADE's list, on a computer: under the search, with its icon over the rows' icons. */
+html[data-mode="ade"] .ade-find:has(> .loan) { flex-wrap: wrap; row-gap: 0; }
+html[data-mode="ade"] .ade-find > .loan { flex: 1 0 100%; margin: 6px 0 -6px; contain: inline-size; }
+.ade-find .loan-go { padding-left: 16px; }
+
+/* Dashboard's header, beside the map's tab. */
+#hud > .loan { flex: 1 1 14rem; max-width: max-content; margin-left: 8px; }
+#hud .loan-time { margin-left: 8px; }
+#hud .loan-done, #zen .loan-done { display: none; }
+
+/* Zen: one quiet line under the strip, in Zen's own colours, said as one sentence. A card or a companion's log has the page to itself. */
+[data-view="zen"] #zen > .loan { position: fixed; z-index: 2; top: max(48px, calc(env(safe-area-inset-top) + 38px)); left: 50%; translate: -50% 0; width: max-content; max-width: max(18rem, calc(100vw - 660px)); color: var(--zen-ash); letter-spacing: 0.04em; }
+[data-view="zen"] #zen:has(.zen-stage > :is(.zen-card, .zen-company):not([data-gone])) > .loan { display: none; }
+[data-view="zen"] #zen > .loan:is([data-state="free"], [data-state="early"], [data-state="late"], [data-state="later"]) { color: var(--zen-paper); }
+#zen > .loan :is(.loan-ico, .loan-time, .loan-left) { color: inherit; }
+#zen > .loan .loan-title { font-weight: 400; }
+#zen .loan-go { grid-template-columns: 16px minmax(0, max-content) auto auto; justify-content: center; column-gap: 0; }
+#zen .loan-words { margin-left: 7px; }
+#zen .loan-join { display: block; white-space: pre; }
+#zen .loan-time { font-size: inherit; font-weight: 400; }
+#zen .loan-left { grid-column: 1 / -1; text-align: center; }
+
+@media (max-width: 640px) {
+	.loan { font-size: 14px; }
+	.loan-go { min-height: 44px; }
+	.loan-time { font-size: 13px; }
+	.loan-x { width: 44px; height: 44px; margin: 0; }
+
+	/* The first row of the bar: the bar grows by it, and all that ends at the bar ends above the line, so a conversation keeps its end in sight. The keyboard, the toolbox and the settings page have no bar, and so no line. */
+	html[data-mode="ade"]:not([data-kbd]):not(:has(> body[data-route="settings"])):has(.shell:not([data-tools]) > .ade-bar:not([hidden]) > .loan) { --ade-bar: calc(100px + env(safe-area-inset-bottom)); }
+	html[data-mode="ade"]:not([data-kbd]):not(:has(> body[data-route="settings"])):has(.shell:not([data-tools]) > .ade-bar:not([hidden]) > .loan .loan-left:not(:empty)) { --ade-bar: calc(116px + env(safe-area-inset-bottom)); }
+	html[data-mode="ade"] .ade-bar:has(> .loan) { grid-template-rows: auto minmax(0, 1fr); row-gap: 4px; padding-top: 0; }
+	html[data-mode="ade"] .ade-bar > .loan { grid-column: 1 / -1; }
+	.ade-bar .loan-go { column-gap: 10px; padding-inline: 16px 12px; }
+	.ade-bar .loan-x { margin-right: 4px; }
+
+	/* Dashboard: a row of its own under the alerts. */
+	#hud > .loan { order: 9; flex: 1 0 100%; max-width: none; margin: 0; }
+
+	/* Zen: at the left, under the strip. */
+	[data-view="zen"] #zen > .loan { top: calc(max(12px, env(safe-area-inset-top)) + 80px); left: max(4px, env(safe-area-inset-left)); translate: none; max-width: calc(100vw - 16px); font-size: 13px; }
+	#zen .loan-go { justify-content: start; }
+	#zen .loan-left { text-align: left; }
+}

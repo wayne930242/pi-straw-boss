@@ -2509,5 +2509,18 @@
 	"pu_no_awake": "它已經打開了，到它的對話寫給它。",
 	"pu_no_busy": "sb 正在處理它，一分鐘後再按。",
 	"pu_no_closed": "它自己收工了，沒有可以掛起的。",
-	"pu_no_open": "只有你掛起的可以先放著。"
+	"pu_no_open": "只有你掛起的可以先放著。",
+	"loan_lent": "電腦借給 {name}",
+	"loan_until": "約到 {time}",
+	"loan_since": "{time} 起",
+	"loan_later": "延到 {time}",
+	"loan_free": "電腦 {time} 起可以用了",
+	"loan_done": "· {name}用完",
+	"loan_next": "電腦換 {name} 在用",
+	"loan_early": "電腦空出來了，可能沒收好",
+	"loan_left": "{left} 還開著",
+	"loan_late": "電腦還沒還 · {name}",
+	"loan_due": "原定 {time}",
+	"loan_got": "知道了",
+	"loan_join": "，"
 }
