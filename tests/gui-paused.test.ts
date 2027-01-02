@@ -863,6 +863,7 @@ test("the door is placed by ade.css, and the pane, which brings its own sheet, t
 	};
 	of("ade.css")(/\.pz-doors$/, /position: fixed/);
 	of("ade.css")(/\.head-info/, /display: none/);
+	of("ade.css")(/\.shell \.comms-head$/, /padding-right: 56px/, /min-width: 641px/); // 終端機 is not under ⋯: `.shell` outranks the header's own padding
 	of("ade.css")(/\.ade-row > \[data-icon="long"\]/, /color: var\(--text\)/); // its words alone are orange
 	of("paused.css")(/\.pz-set$/, /white-space: nowrap/);
 	of("paused.css")(/\.pz-state > b$/, /white-space: nowrap/); // beside a long sentence 「掛起 2 天」 stays one line

@@ -221,6 +221,7 @@ test("the list's foot is one line that stays inside the list, and the notices un
 	assert.doesNotMatch(of(".ade-foot"), /wrap/);
 	for (const rule of [/flex: 0 1 auto/, /min-width: 0/, /overflow: hidden/, /text-overflow: ellipsis/, /white-space: nowrap/]) assert.match(of(".ade-foot > button"), rule);
 	assert.match(of(".ade-foot > .ade-more"), /flex: none/, "a longer word gives way before 更多 does");
+	assert.ok(rules.some((r) => r.parts.includes('html[data-mode="ade"] .ade-foot > button') && /padding-inline: 4px/.test(r.body)), "in the narrower list the words stand closer, so no number is cut");
 	assert.match(of(".ade-foot > .ade-pop:not(:popover-open)"), /display: none/, "menu.ts shows a shut menu's items in place above 640 px");
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row #link-alerts :is(.link-wide, .link-compact)"), /display: none/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .link-ade"), /display: inline/);
