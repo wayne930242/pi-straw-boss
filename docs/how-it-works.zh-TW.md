@@ -1,4 +1,4 @@
-# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 0c37ece62b0371d0d018966cdef24c430eebd2ee -->
+# pi-straw-boss 的運作方式 <!-- source: docs/how-it-works.md @ 042b5effee47cf7e4292ddade6fdf9ff7c208aea -->
 
 [README](../README.zh-TW.md) 背後的完整行為。使用說明在各篇指南；這份參考則逐節寫出程式實際怎麼做，所以請在下面找到需要的那一節，其餘可以略過。
 
@@ -2484,7 +2484,7 @@ sb 先把資料夾移到旁邊 Git 會忽略的 `.sb-tidy-<name>-<pid>-<n>`，�
 
 ## 子代理宿主
 
-**試用 core（預設關閉）。** `/boss core on` 和 `/boss core off` 選擇目前專案新主代理的宿主，也適用於從該專案 linked worktree 交接時新開的主代理。
+**試用 core（預設關閉）。** `/boss core on` 和 `/boss core off` 選擇目前專案新主代理的宿主，也適用於從該專案 linked worktree 交接時新開的主代理，以及 `ship` 在那裡開的分頁。
 `core.newAgents` 設定預設宿主（`"herdr"` 或 `"core"`）；`core.exceptProjects` 列出改用另一個宿主的專案主 checkout 路徑。
 `/boss core on all` 和 `/boss core off all` 會設定預設值，並清除例外。
 在 core 開新主代理時，sb 會先保留一個 id，再用一次 `open` 把程式、工作區和 token 送給 `sbcore`。
@@ -3411,6 +3411,49 @@ snapshot 只帶數字 `need: { open, oldest, round? }`，不帶任何卡片文�
 這個頁面不能婉拒卡片或收回卡片；`/boss auto ask` 可以婉拒。
 阻擋式提問的路由 `asks/<id>/answer` 和 socket 的 `ask-answer` 仍然拒絕決策卡。
 
+#### 頁面上的上線清單
+
+快照以 `ship: { repos }` 帶著[上線清單](https://wayne930242.github.io/pi-straw-boss/docs/zh-tw/guide/ship-list/)，每個用過 `ship` 的 repository 各有一個 `ShipView`（`src/contracts/ship.ts`）。
+server 從記憶體裡的登記簿產生它，所以讀一次網不會為它開任何檔案。
+沒有這樣的 repository 時，就沒有這個欄位。
+它和 `yards` 並列，一個 repository 一定在其中一邊，不會兩邊都有。
+唯一的例外是 server 啟動時讀不到 `apps.json`：在讀到之前，用火車的 repository 可能兩邊都有。
+ship 開著時，它在 `ship` 裡；`/boss ship off` 之後，要到正在合併的做完、合併隊伍不再停住，它才離開。
+關掉的清單上，只有設了時間的暫停會自己結束：其他停住的都要按 繼續，因設定錯誤而停住的則隨著關閉一起結束。
+除此之外，它自己的 app 裡有任何一個在 `apps.json` 有 `integration` 就在 `yards`，一個都沒有就在 `ship`。
+在 `ship` 裡的 repository，它的火車不會列進 `yards`，舊的也一樣。
+
+`readAt` 是 server 第一次看到這份內容是現在這樣的時間。
+內容沒變的就沿用它，所以單是時間經過不會產生新的快照，頁面用自己的時鐘算經過多久。
+對 sb 會自己重試的停住，下次嘗試的時間每 15 分鐘往後移一次。
+
+| 請求 | 做什麼 |
+|---|---|
+| `GET /<token>/api/ship/<repo>/run/<run>` | 某個指令紀錄的結尾：最多 200 行、64 KB 的純文字，不含憑證。`gone` 表示紀錄已經不保留了。 |
+| `POST /<token>/api/ship/<repo>/hold` | 暫停合併隊伍，帶 `until` 時暫停到那個時間。 |
+| `POST /<token>/api/ship/<repo>/go` | 讓它繼續。`since` 指出老闆看到的是哪一次停住。 |
+| `POST /<token>/api/ship/<repo>/allow`、`ship/plan`、`ship/answer` | 在 sb 能部署到目標之前一律回 422 `refused`，對目標的 `hold` 和 `go` 也一樣。 |
+
+`repo` 和 `run` 只在 sb 給過的 id 之中查，不會用它們組出任何路徑。
+每次按下都走 `/boss ship` 用的同一個操作，並記成老闆做的，附上從哪裡來：`gui` 或 `phone`。
+
+每次按下都有一個 id：`press`。
+同一個 id 再送來，會拿到第一次的回答，不再多做任何事：兩個同時到達時如此，之後一小時內也如此，server 重啟後也一樣（狀態資料夾裡的 `ship/presses.json`）。
+按下所寫的事件也帶著這個 id，保留一天以上，所以回答因當機而遺失的按下，仍看得出已經做過。
+這個 id 若已經被另一次按下用過，而那次的動作、停住或 repository 不同，就回 400 `bad_request`，什麼也不做。
+按下所指的東西若已經不是那樣，回答是 409 `changed` 並附上目前的清單，什麼也不做。
+503 `unavailable` 不會保存：同一次按下可以再試。
+
+| 誰在問 | 清單 | 紀錄 | 按鈕 |
+|---|---|---|---|
+| 這台電腦的頁面 | 可 | 可 | 可，記成 `gui` |
+| 已配對裝置 | 可 | 可 | 可，記成 `phone` |
+| operate 工作階段 | 沒有 | 403 `operate_refused` | 403 `operate_refused` |
+| 無人值守電腦上的任何人 | 沒有 | 409 `unattended` | 409 `unattended` |
+| 沒有配對的遠端瀏覽器 | 401 | 401 | 401 |
+
+Straw Link 和遠端回合都拿不到這些。
+
 #### ADE 工具箱
 
 按**工具箱**才會載入這個頁面的程式。原來的對話不會卸載，草稿也會保留。
@@ -3894,6 +3937,11 @@ ADE 是日常開發用的模式：左邊是一列 agent，旁邊是一段對話�
 
 **agent 為什麼停著。** 沒在做事的 agent 會在該列末尾標出原因：*停住了*、*監看中*、*15:00 再看*、*排隊第 3*，或*等某人*。server 從 session 的 bridge（`src/restfacts.ts`）以及自己掌握的盯守與隊伍（`src/restnet.ts`）取得資料，對主 agent、工作者和子 agent 都用同一套規則（`src/rest.ts`）。**停住了**表示上一輪結束至少 5 分鐘、還有可以接著做的待辦、沒有任何工作在跑，也沒有東西會叫醒它：沒有迴圈、`boss_watch`、隊伍裡的位置，或已知何時解除的用量限制。任何一項讀不到，該列就寫明狀態不明。剛停下來或沒有未結事項的 agent 則顯示*閒著*；點**資訊**可看到是哪一種。停住的子 agent 不論有沒有收合，都會自己列在**要你處理**底下。
 
+**上線清單。** 用 [`ship`](specs/2027-01-01-ship-registry.md) 交件的 repository，在它專案的主 agent 底下有一列 **Ship list**（`上線清單`），末尾最多兩個數字，例如 *合併中 2 · 等合併 1*。它放在這個 repository 原本的火車、整合員和發布者所在的位置；還在用火車的 repository 維持那些、沒有這一列，同一個視窗可以兩種都有。一週沒有東西進來的 repository 沒有這一列，第一天除外。主 agent 的列在原本顯示時間的位置寫它最新那一件到哪裡了；*已上線* 在你看過之後消失。等你處理的放在 **要你處理**：一份計畫、還沒經你同意的部署指令，以及無法告訴任何 agent 的停住。已經有 agent 接到的停住不算你的，不會放進去。
+點這一列打開頁面（`gui/ship.ts`、`gui/shipread.ts`、`gui/shippiece.ts`；自成一個分塊，清單和總覽顯示的部分在 `gui/shiplines.ts`）。它依序回答：有沒有事在等你、什麼在路上、什麼已上線、什麼退回來了，以及每個地方是哪一版。寬視窗上，你打開的東西顯示在右邊；手機上這個頁面是一張面板，每一件是 返回 的一步。路上那一件的列會帶你到它 agent 的對話；退回或失敗的那一件會打開原因和紀錄的結尾。
+每次按下都指明你看到的是什麼。回答顯示在按鈕旁，原本打開的東西不在了也會留著。只有 sb 的清單顯示出來了，頁面才說某件事被暫停或繼續了；十秒內清單沒有顯示，頁面會照實說，你可以再按一次。回覆遺失後，按鈕會把同一次按下再送一次，sb 只做一次；那裡的東西之後有任何變化，就算新的一次。按下所指的東西已經變了時，什麼也不做，頁面顯示現在的狀況。指令、原因或紀錄裡，會隱藏或倒轉旁邊字母的字元，以跳脫形式顯示，例如 `\u202e`。會讓東西上線或放行的按鈕，單獨放在它所做一切內容的末尾，剛出現或剛改變後的半秒內按了不算，按著 Enter 也不算。你指著清單時任何一列都不移動，各列自己寫明它後來怎麼了。沒有連線時，頁面寫明內容是什麼時候的，按鈕都不能按。
+在**總覽**上，同樣的數字是基地上的一個標籤，這裡沒有基地的專案則放在頁首，點它會在地圖上方打開這個頁面。展示：`?ade&ship=<state>`（`gui/demo-ship.ts`）。
+
 **資訊**會寫它從什麼時候起停著、在監看或等待什麼，以及哪些待辦能接著做、哪些還不能做。**請它接著做**會對停住的 agent（包括子 agent）送出和**再試一次**相同的訊息，每次停住只送一次；過了 5 分鐘還沒開始新一輪，按鈕才會再出現。舊版 session 仍顯示原本的狀態。另一台電腦上的 agent 目前不顯示原因。如果主 agent 只用文字向你提問，sb 會先給它一輪改用卡片提問，ADE 才把它列為**停住了**。不需要你回答的主 agent，同一則提醒會要它寫下在等什麼，或接著做。那一輪之後仍符合條件，或提醒送不到時，ADE 才會列出它。停住的 agent，對話末尾的卡片上也有同一個按鈕，並寫出可以接著做哪些待辦。按卡片上的`知道了`，它就會離開**要你處理**，直到下次停住為止；這只記在這個瀏覽器裡，agent 不會收到任何訊息。
 
 **對話。** ADE 沒有地圖，所以會回到你在這台裝置上次查看的 agent；沒有的話，打開第一位在等你的。問題出現在對話末尾，不會跳出對話框；只有詢問是否信任資料夾仍用對話框。按**終端機**會在對話下方開啟終端機（手機上則取代對話），再按一次關閉。**資訊**會以面板顯示 agent 的資料，裡面有「結束這位 agent」。agent 展示的文件會留在面板裡，不會自行開啟。Escape 只關閉面板，不會離開這位 agent。手機上的面板都用同一種樣式（`gui/psheet.ts`）：從底部列上方滑出，不會蓋住底部列；在面板把手、標題列，或尚未捲動的內容上向下滑即可關閉，不能向左或向右滑。有問題、終端機操作步驟或已輸入內容的表單時，面板會改收在標題列下方，只留一行；按返回或點面板旁邊也一樣，不會回答問題、關掉操作或遺失輸入。轉動手機不會改變目前開啟的內容。
@@ -4116,7 +4164,7 @@ pi 不等待就發出這兩個事件，並逐一走過各擴充套件，所以�
 
 sb 隨附它的 agent 所用的 pi-herdr-agents 角色：`roles/` 裡的 `worker`、`isolated`、`designer`、`writer`、`reader`、`scout`、`planner`、`reviewer`、`media-tester`、`visual-tester`、`adversarial-reviewer`（0.83.0 讓 `watchdog` 退休：[盯守](#盯守)）。第五個擴充入口 `src/rolepack.ts` 在每個 pi（子 agent 也一樣）把這個資料夾登記到 pi-herdr-agents 的探索事件（`pi-herdr-subagents:roles:discover:v1`，API 版本 1），並在 `session_shutdown` 時撤掉。pi-herdr-roles 帶著同樣的名稱，兩者會衝突，pi-herdr-agents 會停用這些角色：請解除安裝它。全域（`~/.pi/agent/agents/`）或專案裡的同名角色，仍然優先於角色包。
 
-每個角色的 `tools:` 列會成為子 agent 的工具允許清單。`worker` 與 `adversarial-reviewer` 沒有這一列，可用所有工具。`/boss roles-check [folder]` 把列出的每個名稱，和它所在 session 的工具、以及只有子 agent 才有的名稱比對：pi-herdr-agents 的 `caller_ping` 與 `subagent_done`，以及 sb 的 `thread_post` 與 `thread_wait`（[審查串](#審查串)）。session 沒有的名稱算失敗，只有上層才有的名稱也算失敗：sb 自己的工具（`src/tools.ts` 的 `PARENT_ONLY`，全都在子 agent 之外登記）以及 pi-herdr-agents 的 `worktree_list` 與 `worktree_remove`。它預設讀 sb 自己的 `roles/`，不啟動任何程序；以 `--tools` 或 `--exclude-tools` 啟動、工具清單被縮小的 session 會拒絕執行。
+每個角色的 `tools:` 列會成為子 agent 的工具允許清單。`worker` 與 `adversarial-reviewer` 沒有這一列，可用所有工具。`/boss roles-check [folder]` 把列出的每個名稱，和它所在 session 的工具、以及只有子 agent 才有的名稱比對：pi-herdr-agents 的 `caller_ping` 與 `subagent_done`，以及 sb 的 `thread_post` 與 `thread_wait`（[審查串](#審查串)）和審查者的 `ship`（[規格](specs/2027-01-01-ship-registry.md)）。session 沒有的名稱算失敗，只有上層才有的名稱也算失敗：sb 自己的工具（`src/tools.ts` 的 `PARENT_ONLY`，全都在子 agent 之外登記）以及 pi-herdr-agents 的 `worktree_list` 與 `worktree_remove`。它預設讀 sb 自己的 `roles/`，不啟動任何程序；以 `--tools` 或 `--exclude-tools` 啟動、工具清單被縮小的 session 會拒絕執行。
 
 ### 盯守
 
