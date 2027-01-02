@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import type { Loan } from "../src/contracts/loan.ts";
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
@@ -472,6 +473,24 @@ test("in ADE the press shuts the paused pane and the toolbox that cover the conv
 	await w.turn("wide");
 	await w.click(w.part(".loan-go"));
 	assert.equal(w.find(".toolbox"), null);
+});
+
+test("pressed on ADE's settings page, a pane left open there does not stand over the conversation he goes to", async (t) => {
+	const w = await world(t, { where: "phone", paused: true, loan: loanSamples(START).lent });
+	w.part(".pz-door").click();
+	await tick();
+	page.body.dataset.route = "settings";
+	w.ade()!.draw(false, w.net, { view: "settings" }, { view: "session", ws: "wA", key: "home" });
+	await w.click(w.part(".loan-go"));
+	delete page.body.dataset.route;
+	w.drawAde();
+	await tick();
+	assert.equal(w.part(".pz").hidden, true);
+});
+
+test("main.ts decides by the mode, which the settings page sets aside: from Zen he comes to the conversation, not back to Zen", () => {
+	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
+	assert.match(main, /loanDoor\([^\n]*open: \(route\) => \(mode\.now\(\) === "zen" \? core\.leaveZen\(\{ route \}\) : router\.go\(route\)\)/);
 });
 
 // ---------- the demo ----------
