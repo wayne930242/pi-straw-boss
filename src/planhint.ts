@@ -18,8 +18,8 @@ import { legacyDetails, snapshotScan } from "./todo.ts";
 /** The block's last line: what the main does with it. */
 export const PLAN_HINT_END = "Set the `graph` field on these todos.";
 const OPENING = "sb: your open todos name no graph. From planning.md:";
-/** The text of planning.md §2 the block leaves out: the weights and deferring. Each must be there: a cut that no longer matches is a file error. */
-const DROPPED = [" (boss or project rule; default 1, API-bound 0.25)", /^- Defer: .*\n?/m];
+/** The text of planning.md §2 the block leaves out: the weights, the worked example and deferring. Each must be there: a cut that no longer matches is a file error. */
+const DROPPED = [" (boss or project rule; default 1, API-bound 0.25)", /^```json\n[\s\S]*?^```\n?/m, /^- Defer: .*\n?/m];
 
 /** One `## <n>.` section of planning.md, without its heading; a missing one is a file error. */
 function section(text: string, n: number): string {

@@ -16,6 +16,10 @@ Each part as `coordinating` section 2 names it:
 - `description`: Detail, with the worktree branch, anchor and tester.
 - `graph`: exact name from `coordinating` section 1.
 - `check`: commands and verdicts (`visual`, `review`, or `acceptance`). `points`: budget weight (boss or project rule; default 1, API-bound 0.25). `metadata.checkpoint`: `own` or checkpoint todo ID.
+
+```json
+{"subject":"Parser branch ready","check":{"commands":["npm test"]},"points":1,"metadata":{"checkpoint":"own"}}
+```
 - Defer: `metadata.waitsOn` only: a link (`car:`, `todo:`, own `loop:`), or `timer` or a name with `metadata.until` (ISO; name: 7 days at most). It silences notices and reopens a closed tab. Claimed work on a bare name counts as unworked after a day.
 
 ## 3. Checkpoints
