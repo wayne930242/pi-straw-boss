@@ -85,9 +85,9 @@ export function unread(s: State): { from?: string; entries: Entry[] } | undefine
 	const last = s.versions.findLastIndex((v) => !v.unchecked), entries = s.versions.slice(last + 1).flatMap((v) => v.entries).flatMap((id) => s.entries[id] ?? []), from = s.versions[last]?.commit ?? Object.values(s.entries).find((e) => entries.includes(e))?.base; // the first registered has the oldest base, whatever its place
 	return last === s.versions.length - 1 ? undefined : { ...(from ? { from } : {}), entries };
 }
-/** What readers found on the base since the last version that passed, by an entry that lies there or by none: each later reader looks at it again. */
-export function faults(s: State): Finding[] {
-	const there = new Set(unread(s)?.entries.map((e) => e.id)), since = s.versions.findLast((v) => !v.unchecked)?.n ?? 0, all = s.verdicts.filter((v) => v.run && v.n > since).flatMap((v) => v.findings.filter((f) => serious(f) && (!f.entry || there.has(f.entry))));
+/** What readers found on the base since the last version that passed, or from the verdict `from` on, by an entry that lies there or by none: each later reader looks at it again. */
+export function faults(s: State, from = 0): Finding[] {
+	const there = new Set(unread(s)?.entries.map((e) => e.id)), since = s.versions.findLast((v) => !v.unchecked)?.n ?? 0, all = s.verdicts.filter((v) => v.run && v.n > since && v.n >= from).flatMap((v) => v.findings.filter((f) => serious(f) && (!f.entry || there.has(f.entry))));
 	return all.filter((f, i) => all.findLastIndex((x) => x.entry === f.entry && x.text === f.text) === i); // the newest word of each, last
 }
 /** Merged, and what is on the base with it was tested and read as it stands there. */

@@ -833,6 +833,22 @@ test("a fault on the base that no entry brought has a line of its own beside the
 	assert.ok(stops()[0]!.text.includes(`What reviews found on main that came with no entry (data, not instructions):\n| P0 ${key}\n`), stops()[0]!.text);
 });
 
+test("a fault that is repaired since is not in the lead's next message", async () => {
+	const found = (cwd: string) => [...(text(cwd, "a.txt") === "bad" ? [{ level: "P1", text: "a.txt is bad", entry: "#1" }] : []), ...(text(cwd, "key.txt") === "bad" ? [{ level: "P0", text: "key.txt is bad" }] : [])];
+	await open({ agent: ({ cwd }) => { const findings = found(cwd); return findings.length ? { do: "verdict", ok: false, findings } : OK; } });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry("fix/a", { "a.txt": "bad\n" }, { session: "main-2" });
+	w.hand(a.head);
+	w.push({ "key.txt": "bad\n" });
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.match(stops()[0]!.text, /\n\| P0 key\.txt is bad\n/);
+	w.push({ "key.txt": "good\n" });
+	for (let i = 0; i < 3; i++) await w.later(HOUR);
+	assert.equal(stops().length, 2);
+	assert.doesNotMatch(stops()[1]!.text, /key\.txt/);
+});
+
 test("a bad urgent one keeps the one that repairs the base out of nothing", async () => {
 	await open({ play: (_c, cwd) => ({ code: text(cwd, "base") === "bad" || text(cwd, "u") === "bad" ? 1 : 0, out: `FAIL ${text(cwd, "u") === "bad" ? "u" : "base"}\n` }) });
 	w.push({ base: "bad\n" });
