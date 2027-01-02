@@ -7,6 +7,7 @@ import { mountAde } from "../gui/ade.ts";
 import { getLocale, overwriteGetLocale } from "../gui/paraglide/runtime.js";
 import { formatRoute, type Route } from "../gui/router.ts";
 import { NO_PAGES } from "./ade-pages.ts";
+import { scopedRulesOf } from "./css-rules.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { loanSamples } from "./loan-samples.ts";
 import { pauseAway } from "./pause-samples.ts";
@@ -510,6 +511,14 @@ test("pressed on ADE's settings page, a pane left open there does not stand over
 test("main.ts decides by the mode, which the settings page sets aside: from Zen he comes to the conversation, not back to Zen", () => {
 	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
 	assert.match(main, /loanDoor\([^\n]*open: \(route\) => \(mode\.now\(\) === "zen" \? core\.leaveZen\(\{ route \}\) : router\.go\(route\)\)/);
+});
+
+test("in ADE's list an untidy end has its words to itself and its time under them; in Dashboard the settings stay in the header's row", () => {
+	const rules = scopedRulesOf(readFileSync(new URL("../gui/loan.css", import.meta.url), "utf8")), has = (selector: string, body: RegExp) => assert.ok(rules.some((r) => r.selector === selector && body.test(r.body)), selector);
+	has('.ade-find .loan[data-state="early"] .loan-words', /grid-column: 2 \/ -1/);
+	has('.ade-find .loan[data-state="early"] :is(.loan-time, .loan-left)', /grid-area: 2 \/ 2/);
+	has('.ade-find .loan[data-state="early"] .loan-time:has(+ .loan-left:not(:empty))', /grid-column: 3/);
+	has("#hud:has(> .loan) > .link", /margin-right: 0/);
 });
 
 // ---------- the demo ----------
