@@ -2672,6 +2672,7 @@
 	"pu_at": "{time} 繼續",
 	"pu_today": "今天 {time}",
 	"pu_waits": "等「{what}」做完",
+	"pu_waits_many": "等 {n} 件做完，第一件是「{what}」",
 	"pu_waits_train": "等火車 {what} 完成",
 	"pu_waits_unnamed": "等「{what}」要的結果",
 	"pu_and": "」、「",

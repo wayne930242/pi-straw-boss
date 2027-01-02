@@ -5,6 +5,8 @@ import { m } from "./sentences.ts";
 // The words of paused work (docs/specs/2027-01-01-one-pause.md, section 8): the pane (paused.ts), the foot of a paused conversation (adeaway.ts), ADE's states (adestate.ts) and the work board (board.ts, away.ts) take them from here. A row says its `condition`, never `until`.
 
 const DAY = 86_400_000;
+/** More than so many names of what it waits for would bury the row: their number and the first one. Its page lists them all (paused.ts). */
+const MANY = 2;
 /** A text a main wrote, cut to a sane length. */
 export const cut = (text: string, max = 200) => (text.length > max ? `${text.slice(0, max)}…` : text);
 export const longWords = (p: Pick<AwayRow, "since">, now: number) => m.pu_long({ n: Math.floor((now - p.since) / DAY) });
@@ -17,7 +19,7 @@ export function conditionWords(p: ParkLine, now: number): string | undefined {
 	if (!c) return undefined;
 	if (c.by === "time") return m.pu_at({ time: new Date(c.until).toDateString() === new Date(now).toDateString() ? m.pu_today({ time: whenOf(c.until, now) }) : whenOf(c.until, now) });
 	if (c.by === "answer") return m.pu_answer({ what: cut(p.need ?? p.why) });
-	const waits = [...(c.on?.length ? [m.pu_waits({ what: cut(c.on.join(m.pu_and())) })] : []), ...(c.trains ?? []).map((what) => m.pu_waits_train({ what: cut(what) })), ...(c.unnamed ?? []).map((what) => m.pu_waits_unnamed({ what: cut(what) }))];
+	const waits = [...(c.on?.length ? [c.on.length > MANY ? m.pu_waits_many({ n: c.on.length, what: cut(c.on[0]!) }) : m.pu_waits({ what: cut(c.on.join(m.pu_and())) })] : []), ...(c.trains ?? []).map((what) => m.pu_waits_train({ what: cut(what) })), ...(c.unnamed ?? []).map((what) => m.pu_waits_unnamed({ what: cut(what) }))];
 	return [...(c.by === "check" ? [m.pu_check({ what: cut(p.why) })] : waits.length ? waits : [m.pu_waits({ what: cut(p.why) })]), m.pu_latest({ time: whenOf(c.until, now) })].join(" · ");
 }
 /** Its second line: why it could not be opened, that it is on its way, what he must answer, or its condition. None for one that only waits for him. */

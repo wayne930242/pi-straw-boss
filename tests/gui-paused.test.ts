@@ -239,6 +239,14 @@ test("a train and a wait that nothing names have their own words, in the row and
 	assert.deepEqual([m.pu_waits_train({ what: train }, zh), m.pu_item_train({ what: train }, zh), m.pu_waits_unnamed({ what: "X" }, zh)], ["等火車 2027-01-01-a 完成", "火車 2027-01-01-a 完成", "等「X」要的結果"]);
 });
 
+test("a row that waits for many things says how many and the first, not every name", () => {
+	const until = Date.now() + DAY, now = until - DAY, row = pauseSamples(now).link, latest = m.pu_latest({ time: whenOf(until, now) });
+	const said = (...on: string[]) => conditionWords({ ...row, condition: { by: "work", until, on } }, now);
+	assert.equal(said("A", "B"), `Waits for “A” and “B” · ${latest}`);
+	assert.equal(said("A", "B", "C"), `Waits for 3 things, the first “A” · ${latest}`);
+	assert.equal(m.pu_waits_many({ n: 8, what: "A" }, { locale: "zh-TW" }), "等 8 件做完，第一件是「A」");
+});
+
 test("the mark: a solid seal for 等你繼續, hollow while it is on its way; the clock for a time, the hourglass for the rest", async (t) => {
 	const w = await world(t);
 	await w.open();
