@@ -46,18 +46,22 @@ export async function readBase(root: string, base: string, remote: boolean): Pro
 	return git(root, ["rev-parse", "--verify", `${baseRef(base, remote)}^{commit}`]);
 }
 
-/** Two commits joined in the object store: the tree, or the files that conflict. */
-export async function mergeTrees(cwd: string, ours: string, theirs: string): Promise<{ tree: string } | { conflicts: string[] }> {
-	const args = ["-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs];
-	try { return { tree: (await git(cwd, args)).split("\n")[0]! }; } catch (error) {
+/** Two commits joined in the object store: the tree, and the files that conflict, if any. Those hold git's marks in it. */
+export async function mergeTrees(cwd: string, ours: string, theirs: string): Promise<{ tree: string; conflicts?: string[] }> {
+	const args = ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", ours, theirs];
+	try { return { tree: (await git(cwd, args)).split("\0")[0]! }; } catch (error) {
 		if (!(error instanceof GitError) || error.code !== 1) throw error;
-		return { conflicts: [...new Set(error.said.split("\n").slice(1).filter(Boolean))] };
+		const [tree, ...files] = error.said.split("\0");
+		return { tree: tree!, conflicts: [...new Set(files.filter(Boolean))] };
 	}
 }
-/** The commit that joins `parents` as `tree`, by who this repository's commits are by, or by sb where git knows nobody. */
-export async function commitMerge(cwd: string, tree: string, parents: string[], message: string): Promise<string> {
+/** The files in which two trees or commits differ. */
+export const changedFiles = async (cwd: string, from: string, to: string): Promise<string[]> => (await git(cwd, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--ignore-submodules=none", from, to])).split("\0").filter(Boolean);
+/** The commit that joins `parents` as `tree`, by who this repository's commits are by, or by sb where git knows nobody. With `at` the same join gives the same commit again: it is dated then, or by its newest parent. */
+export async function commitMerge(cwd: string, tree: string, parents: string[], message: string, at?: number): Promise<string> {
 	const known = await maybe(git(cwd, ["config", "user.email"])), sb = { NAME: "sb", EMAIL: "sb@localhost" };
-	const env = known ? {} : Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => Object.entries(sb).map(([k, v]) => [`GIT_${who}_${k}`, v])));
+	const when = at === undefined ? undefined : Math.max(Math.floor(at / 1000), ...(await git(cwd, ["show", "-s", "--format=%ct", ...parents])).split("\n").map(Number));
+	const env = Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => Object.entries({ ...(known ? {} : sb), ...(when === undefined ? {} : { DATE: `${when} +0000` }) }).map(([k, v]) => [`GIT_${who}_${k}`, v])));
 	return git(cwd, ["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", message], { env });
 }
 
@@ -153,5 +157,6 @@ export async function pushCopy(root: string, version: string, head: string | und
 }
 const PINS = "refs/sb/ship/";
 export const pin = (root: string, entry: string, head: string): Promise<string> => git(root, ["update-ref", `${PINS}${entry}`, head]);
-export const pins = async (root: string): Promise<string[]> => (await git(root, ["for-each-ref", "--format=%(refname)", PINS])).split("\n").filter(Boolean).map((r) => r.slice(PINS.length));
+/** The entries that are pinned, or those of them that a commit holds. */
+export const pins = async (root: string, tip?: string): Promise<string[]> => (await git(root, ["for-each-ref", "--format=%(refname)", ...(tip ? [`--merged=${tip}`] : []), PINS])).split("\n").filter(Boolean).map((r) => r.slice(PINS.length));
 export const unpin = (root: string, entry: string): Promise<string> => git(root, ["update-ref", "-d", `${PINS}${entry}`]);

@@ -7,7 +7,7 @@ export function printShip(v: ShipView, lang: Lang): string {
 	const say = sayIn(lang), ago = (at: number) => since(lang, v.readAt - at), w = (k: keyof typeof SHIP_WORDS) => word(lang, SHIP_WORDS[k].words), state = (s: ShipEntryView["state"]) => word(lang, ENTRY_WORDS[s].words);
 	/** A version is known by its id, and called by its name: the tag, once it has one. */
 	const called = (id: string) => v.versions.find((x) => x.id === id)?.name ?? id, alone = say("單獨上線", "ships alone"), waits = (xs: string[]) => say(`等 ${xs.join("、")}`, `waits for ${xs.join(", ")}`);
-	const row = (e: ShipEntryView) => [`#${e.place} ${line(e.title, 80)}`, ago(e.since), e.guarding ? w("guarding") : "", e.alone ? alone : "", e.waits?.length ? waits(e.waits.map((x) => line(x, 80))) : "", e.urgent ? say(`急件：${line(e.urgent)}`, `urgent: ${line(e.urgent)}`) : "", e.why ? whyLine(lang, e.why) : ""].filter(Boolean).join(" · ");
+	const row = (e: ShipEntryView) => [`#${e.place} ${line(e.title, 80)}`, ago(e.since), e.guarding ? w("guarding") : "", e.repaired === undefined ? "" : say(`審查後又改了 ${e.repaired} 行`, `${e.repaired} lines changed since its review`), e.alone ? alone : "", e.waits?.length ? waits(e.waits.map((x) => line(x, 80))) : "", e.urgent ? say(`急件：${line(e.urgent)}`, `urgent: ${line(e.urgent)}`) : "", e.why ? whyLine(lang, e.why) : ""].filter(Boolean).join(" · ");
 	/** Where a version is, by the furthest of its targets, and what the page says beside it. */
 	const version = (x: ShipVersionView) => [
 		`${x.name} ${x.entries.map((e) => `#${e.place}`).join(" ") || say("（主線本身）", "(the base itself)")}`, state(v.targets.some((t) => t.running?.version === x.id) ? "shipping" : x.live.length ? "live" : "merged"),

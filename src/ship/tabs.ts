@@ -49,7 +49,7 @@ export interface TabHost {
 	/** `straw-boss` in the agent folder, beside its settings. */ stateDir: string;
 	/** `~/.herdr/worktrees`. */ worktrees: string;
 	run: HerdrRun; sleep: Sleep; mono?(): number;
-	/** Where the role files are, if not in this package. */ roles?: string;
+	/** Where the role files are, if not in this package: those only such a tab is started as in `tabs`, which the role pack (rolepack.ts) does not hand out. */ roles?: string;
 	/** How many tabs there are now, of all registries. */ seated(): number;
 	log(event: string, facts: Record<string, string | number | boolean>): void;
 }
@@ -65,6 +65,9 @@ const seats = (store: Store): TabRun[] => Object.values(store.state.runs).filter
 /** One that cannot be closed holds its place for a while only: nothing waits for it for ever. */
 const holds = (r: TabRun, now: number): boolean => !r.end || now - r.end.at < QUIET_MS;
 export const seated = (store: Store, now: number): number => seats(store).filter((r) => holds(r, now)).length;
+
+/** Whether a joiner may still write in the ship worktree: no command starts there meanwhile. */
+export const joinerThere = (store: Store, now: number): boolean => seats(store).some((r) => r.kind === "joiner" && holds(r, now));
 
 export function createTabs(d: PartDeps): Part {
 	const { store, tabs: host } = d, terminal = herdrOperations(host.run), at = (r: Run, file: string) => join(runDir(store.dir, r.run), file);
@@ -89,8 +92,8 @@ export function createTabs(d: PartDeps): Part {
 	let place: Promise<string> = Promise.resolve("");
 	const find = async () => (await servingWorkspaces(host.run, store.state.root!))[0] ?? (await terminal.createWorkspace(store.state.root!, d.name)).workspace;
 	async function open(r: TabRun): Promise<void> {
-		const root = store.state.root!, dir = dirOf(r), name = tabSession(r), role = ROLE[r.kind], file = readFileSync(join(host.roles ?? join(packageRoot(), "roles"), `${role}.md`), "utf8"), head = /^---\n([\s\S]*?)\n---\n/.exec(file), model = modelOf(r);
-		if (r.kind === "read") await checkoutAt(root, dir, r.head);
+		const root = store.state.root!, dir = dirOf(r), name = tabSession(r), role = ROLE[r.kind], file = readFileSync(join(host.roles ?? join(packageRoot(), "roles"), r.kind === "read" ? "" : "tabs", `${role}.md`), "utf8"), head = /^---\n([\s\S]*?)\n---\n/.exec(file), model = modelOf(r);
+		if (r.kind !== "deployer") await checkoutAt(root, dir, r.head); // a second one finds nothing of what the first left half done
 		await assertSettingsSafe([dir]);
 		writeFileSync(at(r, "role.md"), file.slice(head?.[0].length ?? 0), { mode: 0o600 });
 		writeFileSync(at(r, "brief.md"), await briefOf(store.state, r, { name: d.name, zh: d.lang() === "zh", log: (run) => join(runDir(store.dir, run), "out.log") }), { mode: 0o600 });
@@ -145,7 +148,8 @@ export function createTabs(d: PartDeps): Part {
 		busy.delete(r.run);
 		if (soon && !store.closed) d.look();
 	}
-	const wanted = (s: State, r: TabRun) => r.kind === "deployer" || (s.join?.id === r.of && (r.kind === "joiner" || s.join.rounds.at(-1)?.head === r.head));
+	/** A reader is for the newest round. A joiner is for what the newest round, or the one that is being made, needs: one that was asked before the last round, or before another joiner, works for nothing. */
+	const wanted = (s: State, r: TabRun) => r.kind === "deployer" || (s.join?.id === r.of && (r.kind === "read" ? s.join.rounds.at(-1)?.head === r.head : r.n > (s.join.rounds.at(-1)?.n ?? 0) && Object.values(s.runs).findLast((x) => x.kind === "joiner") === r));
 	return {
 		async tick(state, now) {
 			for (const r of seats(store)) if (r.end && !busy.has(r.run)) void behind(r, close, (why) => host.log("ship-tab-open", { repo: d.id, run: r.run, error: why.slice(0, 300) }));

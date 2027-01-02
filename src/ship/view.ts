@@ -1,6 +1,6 @@
 import type { ShipAgent, ShipEntryView, ShipStepView, ShipStop, ShipVersionView, ShipView } from "../contracts/ship.ts";
 import { type Target, tabSession } from "./events.ts";
-import { aboard, type Entry, gateGreen, type Hold, isTab, joining, lastOf, openRuns, openTabs, type State, stepRuns, waiting } from "./fold.ts";
+import { aboard, broken, type Entry, gateGreen, type Hold, isTab, joining, lastOf, openRuns, openTabs, overtaken, type State, stepRuns, waiting } from "./fold.ts";
 import { AGAIN_MS, soft } from "./lane.ts";
 import { line } from "./words.ts";
 
@@ -9,7 +9,7 @@ import { line } from "./words.ts";
 const DAY = 24 * 3600_000, VERSIONS = 10, TITLE = 200;
 /** What a session is called, and whether it is there: the server knows its live ones. */
 export type NameOf = (session: string) => { name: string; live: boolean } | undefined;
-export interface ViewDeps { id: string; name: string; project?: string | undefined; now: number; nameOf: NameOf }
+export interface ViewDeps { id: string; name: string; project?: string | undefined; now: number; nameOf: NameOf; /** What an entry waits for, as it is shown. */ waits?(e: Entry): string[] }
 
 /** When sb tries again by itself: every quarter of an hour from the stop's own time, so that the view stands still in between. */
 const nextTry = (until: number, now: number): number => (until > now ? until : until + (Math.floor((now - until) / AGAIN_MS) + 1) * AGAIN_MS);
@@ -20,11 +20,12 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 	const rests = s.on === "off" && !s.join; // the lane tries nothing there: of its stops only his own time ends one by itself
 	const stop = (h: Hold): ShipStop => {
 		const told = s.told[h.n];
-		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: rests && !(h.by === "boss" && h.until !== undefined) ? { is: "press" } : h.why.is === "base-red" || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? nextTry(h.until, d.now) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
+		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: rests && !(h.by === "boss" && h.until !== undefined) ? { is: "press" } : broken(h) || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? nextTry(h.until, d.now) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
 	};
+	const waits = (e: Entry): string[] => (e.state === "ready" && !joining(s, e.id) ? d.waits?.(e) ?? [] : []);
 	const entry = (e: Entry): ShipEntryView => ({
 		id: e.id, place: e.place, title: line(e.title, TITLE), state: joining(s, e.id) ? "joining" : e.state, since: e.since, owner: agent(e.owner.session, "owner"),
-		...(e.alone ? { alone: true as const } : {}), ...(e.undo ? { undo: line(e.undo) } : {}), ...(e.note ? { note: line(e.note) } : {}), ...(e.urgent ? { urgent: line(e.urgent) } : {}),
+		...(waits(e).length ? { waits: waits(e) } : {}), ...(e.seen.of ? { repaired: e.seen.lines ?? 0 } : {}), ...(e.alone ? { alone: true as const } : {}), ...(e.undo ? { undo: line(e.undo) } : {}), ...(e.note ? { note: line(e.note) } : {}), ...(e.urgent ? { urgent: line(e.urgent) } : {}),
 		...(guarding.has(e.id) ? { guarding: true as const } : {}), ...(e.why ? { why: e.why } : {}), ...(e.run ? { run: e.run } : {}),
 		...(e.left ? { left: { others: e.left.others, ...(e.left.version ? { version: e.left.version } : {}) } } : {}), ...(e.version ? { version: e.version } : {}),
 	});
@@ -45,15 +46,15 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 const kindOf = (t: Target) => (t.ask ? "ask" as const : t.after ? "after" as const : "first" as const);
 /** The steps of the open join, with their times. */
 function steps(s: State): ShipStepView[] {
-	const j = s.join!, r = j.rounds.at(-1);
-	if (!r) return [{ is: "join", state: "doing", at: j.at }, ...(["gate", "read", "push"] as const).map((is) => ({ is, state: "todo" as const }))];
-	const runs = j.settings.gate.flatMap((step) => stepRuns(s, j.id, r.head, step)), green = gateGreen(s, j, r), last = runs.at(-1), seen = s.verdicts.findLast((v) => v.head === r.head), tab = openTabs(s).find((x) => x.of === j.id);
+	const j = s.join!, r = j.rounds.at(-1), joiner = openTabs(s).find((x) => x.of === j.id && x.kind === "joiner"), repair = joiner ? [{ is: "repair" as const, state: "doing" as const, at: joiner.at }] : [];
+	if (!r || overtaken(s, j, r)) return [{ is: "join", state: "doing", at: j.at }, ...repair, ...(["gate", "read", "push"] as const).map((is) => ({ is, state: "todo" as const }))];
+	const runs = j.settings.gate.flatMap((step) => stepRuns(s, j.id, r.head, step)), green = gateGreen(s, j, r), last = runs.at(-1), seen = s.verdicts.findLast((v) => v.head === r.head), tab = openTabs(s).find((x) => x.of === j.id && x.kind === "read");
 	const times = (at?: number, end?: number) => ({ ...(at === undefined ? {} : { at }), ...(end === undefined ? {} : { end }) }), tested = green ? Math.max(r.at, ...runs.map((x) => x.end?.at ?? 0)) : undefined;
 	return [
 		{ is: "join", state: "done", ...times(j.at, r.at) },
 		{ is: "gate", state: !j.settings.gate.length ? "skipped" : green ? "done" : lastOf(runs) === "red" ? "failed" : "doing", ...times(runs[0]?.at, green ? tested : last?.end?.result === "red" ? last.end.at : undefined) },
-		tab?.kind === "read" ? { is: "read", state: "doing", at: tab.at } : { is: "read", state: seen ? (seen.ok ? "done" : "failed") : "skipped", ...times(undefined, seen?.at) },
-		...(tab?.kind === "joiner" ? [{ is: "repair" as const, state: "doing" as const, at: tab.at }] : []),
-		{ is: "push", state: green ? "doing" : "todo", ...times(tested) },
+		tab ? { is: "read", state: "doing", at: tab.at } : { is: "read", state: seen ? (seen.ok ? "done" : "failed") : "skipped", ...times(undefined, seen?.at) },
+		...repair,
+		{ is: "push", state: green && !tab ? "doing" : "todo", ...times(tested) },
 	];
 }

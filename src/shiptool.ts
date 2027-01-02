@@ -21,12 +21,12 @@ import { askBranches, askPhases } from "./todocontract.ts";
 export const SHIP_TOOL = "ship";
 /** A first call may ask the remote for its default branch and fetch it. */
 const WAIT_MS = 120_000;
-export const SHIP_DESCRIPTION = "Hand over a finished, reviewed branch: sb tests it on the newest base, merges it and moves the base. No arguments: the branch of your todo in progress, else of this folder. The same head again shows its state, and a field alone corrects it. list: what waits, is joined, came back. withdraw: before the merge. go (lead or tower): starts a stopped lane.";
+export const SHIP_DESCRIPTION = "Hand over a finished branch: sb tests it on the newest base, merges it and moves the base. No arguments: the branch of your todo in progress, else of this folder. The same head again shows its state, and a field alone corrects it. list: what waits, is joined, came back. withdraw: before the merge. go (lead or tower): starts a stopped lane.";
 const one = (description?: string) => Type.Optional(Type.String(description ? { description } : {}));
 export const shipParameters = () => Type.Object({
 	do: Type.Optional(Type.String({ enum: ["ready", "list", "withdraw", "go"] })), branch: one(),
 	undo: one("if going back to the version before is not enough"), alone: Type.Optional(Type.Boolean({ description: "nothing undoes it" })),
-	needs: Type.Optional(Type.Array(Type.String())), note: one(), urgent: one("why"), entry: one("#12"), repo: one(), on: one("lane"),
+	needs: Type.Optional(Type.Array(Type.String(), { description: "#12, web, web@1.4.0" })), note: one(), urgent: one("why"), entry: one("#12"), repo: one(), on: one("lane"),
 });
 export const VERDICT_DESCRIPTION = "Report your review of one commit for ship, once, at the end. head: the commit you read, noted before reading. ok: no P0 or P1 is left.";
 const findings = () => Type.Optional(Type.Array(Type.Object({ level: Type.String({ enum: ["P0", "P1", "P2", "P3"] }), text: Type.String(), entry: one() })));

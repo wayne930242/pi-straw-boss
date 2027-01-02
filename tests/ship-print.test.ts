@@ -47,7 +47,7 @@ const fieldsOf = (name: string): string[] => CONTRACT.flatMap((x) => (x.type ===
 type Says<T> = { [K in keyof Required<T>]: [over: Partial<T>, zh: string, en: string] | string };
 const ENTRY: Says<ShipEntryView> = {
 	id: "an id", place: [{ place: 77 }, "#77", "#77"], title: [{ title: "Rounding" }, "Rounding", "Rounding"], state: "its words are walked above", since: [{ since: AT - 44 * MIN }, "44 分鐘", "44 min"], owner: "the page opens it", seen: "it takes a word away on the page",
-	waits: [{ waits: ["#3", "api #4"] }, "等 #3、api #4", "waits for #3, api #4"], alone: [{ alone: true }, "單獨上線", "ships alone"], undo: "a text of its agent, on the page", note: "a text of its agent, on the page", urgent: [{ urgent: "login is down" }, "急件：login is down", "urgent: login is down"],
+	waits: [{ waits: ["#3", "api #4"] }, "等 #3、api #4", "waits for #3, api #4"], repaired: [{ repaired: 12 }, "審查後又改了 12 行", "12 lines changed since its review"], alone: [{ alone: true }, "單獨上線", "ships alone"], undo: "a text of its agent, on the page", note: "a text of its agent, on the page", urgent: [{ urgent: "login is down" }, "急件：login is down", "urgent: login is down"],
 	guarding: [{ guarding: true }, "先檢查", "First check"], why: [{ why: { is: "red", raw: "x is not y" } }, "測試沒過：x is not y", "The tests failed: x is not y"], run: "a log, on the page", left: "on the page", version: "its version says it", inside: "its version says it",
 };
 const VERSION: Says<ShipVersionView> = {

@@ -2,14 +2,17 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { projectOf } from "../src/lead.ts";
-import type { ShipEvent } from "../src/ship/events.ts";
-import type { State } from "../src/ship/fold.ts";
-import { foldAll } from "../src/ship/fold.ts";
+import { HERE, type ShipEvent, type TabKind } from "../src/ship/events.ts";
+import { foldAll, isTab, openTabs, type Run, type State } from "../src/ship/fold.ts";
 import { createShip, type Ship, type ShipDeps, type ShipReply, type TodoFacts } from "../src/ship/ops.ts";
 import { createRunner, type Runner } from "../src/ship/run.ts";
 import { runDir } from "../src/ship/store.ts";
+import { SEAT } from "../src/ship/tabs.ts";
+import { beganOf } from "../src/startof.ts";
+import { FakeHerdr } from "./fakes.ts";
 
 // A small repository "web" with a bare remote, and the ship registry over it: real git, a clock of its own, and a runner that runs each command at once, holds it, or says how it ended.
 
@@ -28,7 +31,10 @@ export function commit(dir: string, files: Record<string, string | undefined>, m
 }
 /** How a command of the fake runner ends: run for real, not at all yet, or as told. */
 export type Play = "real" | "held" | "lost" | { /** `null`: the wrapper cannot say. */ code: number | null; out?: string; late?: true };
-export interface WorldOptions { /** The real runner: each command under `cli.mjs ship exec` and `heavy run`. */ real?: boolean; remote?: boolean; ship?: object | string; files?: Record<string, string>; play?(command: string, cwd: string): Play; /** Where tabs open; without it there is no Herdr. */ tabs?: ShipDeps["tabs"] }
+/** What an agent in a tab of sb's does: one call of ship, nothing yet, or it is gone. It may work in its folder first. */
+export type Act = Record<string, unknown> | "held" | "gone";
+export interface Tab { kind: TabKind; run: string; session: string; cwd: string; brief: string; step: string; head: string }
+export interface WorldOptions { /** The agents; without it every reader finds nothing, and a joiner is not expected. */ agent?(tab: Tab): Act; /** The real runner: each command under `cli.mjs ship exec` and `heavy run`. */ real?: boolean; remote?: boolean; ship?: object | string; files?: Record<string, string>; play?(command: string, cwd: string): Play; /** Where tabs open; without it there is no Herdr. */ tabs?: ShipDeps["tabs"] }
 
 export class ShipWorld {
 	readonly dir = realpathSync(mkdtempSync(join(tmpdir(), "ship-")));
@@ -40,6 +46,10 @@ export class ShipWorld {
 	readonly remote: boolean;
 	readonly real: boolean;
 	readonly tabs: ShipDeps["tabs"];
+	agent: ((tab: Tab) => Act) | undefined;
+	/** The tabs sb opened, in their order. */
+	readonly tabbed: Tab[] = [];
+	readonly #herdr = new FakeHerdr();
 	now = Date.UTC(2027, 0, 4, 9);
 	/** Every message sent, by who took it. */
 	readonly told: { to: string; text: string }[] = [];
@@ -57,12 +67,13 @@ export class ShipWorld {
 	killAt: ((e: ShipEvent) => boolean) | undefined;
 	readonly log: string[] = [];
 	ship: Ship;
-	#held = new Map<string, { command: string; cwd: string; env: NodeJS.ProcessEnv }>();
+	#held = new Map<string, { command: string; cwd: string; env: NodeJS.ProcessEnv; dir: string }>();
 
 	constructor(o: WorldOptions = {}) {
 		this.remote = o.remote ?? true;
 		this.real = o.real ?? false;
-		this.tabs = o.tabs ?? { run: async () => { throw new Error("no Herdr here"); }, sleep: async () => {} };
+		this.agent = o.tabs ? undefined : o.agent ?? (({ kind, brief }) => { if (kind !== "read") throw new Error(`no ${kind} was expected: ${brief}`); return { do: "verdict", ok: true }; });
+		this.tabs = o.tabs ?? this.#played();
 		this.play = o.play ?? (() => "real");
 		mkdirSync(this.root);
 		git(this.root, "init", "-q", "-b", "main");
@@ -76,6 +87,39 @@ export class ShipWorld {
 		}
 		this.ship = this.#open();
 	}
+	/** Herdr, and in each tab a pi that is there at once. */
+	#played(): ShipDeps["tabs"] {
+		const run = this.#herdr.runFor(""), made = new Map<string, string[]>();
+		return { mono: () => this.now, sleep: async () => pause(0), run: async (args) => {
+			const reply = await run(args), after = (of: string[], name: string) => of[of.indexOf(name) + 1]!;
+			if (args[0] === "tab" && args[1] === "create") made.set(JSON.parse(reply).result.root_pane.pane_id, args);
+			if (args[0] !== "agent" || args[1] !== "start") return reply;
+			const pane = after(args, "--pane"), tab = made.get(pane)!, session = after(args, "--session-id"), [, kind, id] = /^ship-(\w+)-(\w+)$/.exec(session)!, dir = runDir(this.home, id!), { step, head } = this.state.runs[id!]!, at = this.#herdr.panes.find((p) => p.pane_id === pane);
+			if (at) at.agent_session = { value: `/s/2027-01-04_${session}.jsonl` };
+			writeFileSync(join(dir, HERE), JSON.stringify({ pid: process.pid, ...beganOf(process.pid) }));
+			this.tabbed.push({ kind: kind as TabKind, run: id!, session, cwd: after(tab, "--cwd"), brief: readFileSync(join(dir, "brief.md"), "utf8"), step, head });
+			return reply;
+		} };
+	}
+	/** Waits for the tabs that open and close beside the lane, and lets each agent act once more. True when something came of it. */
+	async #act(): Promise<boolean> {
+		if (!this.agent || !this.tabbed.length && !this.kinds().includes("run:read") && !this.kinds().includes("run:joiner")) return false;
+		const moving = () => Object.values(this.state.runs).filter(isTab).some((r: Run) => existsSync(join(runDir(this.home, r.run), SEAT)) && (r.end !== undefined || !existsSync(join(runDir(this.home, r.run), HERE))));
+		for (let i = 0; i < 1500 && moving() && !this.dead; i++) { if (i % 50 === 49) await this.ship.look(); await pause(2); }
+		const before = this.events.length;
+		for (const r of openTabs(this.state)) {
+			const tab = this.tabbed.find((t) => t.run === r.run);
+			if (!tab || this.dead) continue;
+			const act = this.agent(tab);
+			if (act === "gone") { writeFileSync(join(runDir(this.home, r.run), HERE), JSON.stringify({ pid: 2 ** 22 + 1 })); await this.ship.look(); }
+			else if (act !== "held") { const r = await this.call({ role: "tab", session: tab.session, cwd: tab.cwd, ...act }); if (!r.ok && !this.dead) this.refused.push(r.error); }
+		}
+		return this.events.length !== before;
+	}
+	/** What sb answered a tab it did not take the word of. */
+	readonly refused: string[] = [];
+	/** The server was killed and no new one is there yet. */
+	dead = false;
 	#open(): Ship {
 		const world = this;
 		return createShip({
@@ -87,7 +131,7 @@ export class ShipWorld {
 				send: async (to, text, id) => { if (!this.#taken.has(id)) (this.#taken.add(id), this.told.push({ to, text })); if (this.lose-- > 0) world.ship.close(); return "delivered"; }, tower: () => undefined,
 			},
 			tabs: this.tabs,
-			wrote: (e) => { if (!world.killAt?.(e)) return; world.killAt = undefined; world.ship?.close(); throw new Error("killed"); },
+			wrote: (e) => { if (!world.killAt?.(e)) return; world.killAt = undefined; world.dead = true; world.ship?.close(); throw new Error("killed"); },
 			...(this.real ? {} : { runner: (at) => this.#runner(at) }),
 		});
 	}
@@ -101,7 +145,7 @@ export class ShipWorld {
 				writeFileSync(join(runDir(at.dir, run), "command.json"), JSON.stringify(c));
 				this.ran.push({ command: c.command, cwd: c.cwd, head: git(c.cwd, "rev-parse", "HEAD"), env, run });
 				const play = this.play(c.command, c.cwd);
-				if (play === "held") this.#held.set(run, { command: c.command, cwd: c.cwd, env });
+				if (play === "held") this.#held.set(run, { command: c.command, cwd: c.cwd, env, dir: at.dir });
 				else if (play === "real") this.#real(run, at.dir, { command: c.command, cwd: c.cwd, env });
 				else if (play !== "lost") end(run, play);
 			},
@@ -119,13 +163,13 @@ export class ShipWorld {
 		const [run, c] = [...this.#held].find(([, x]) => x.command === command) ?? [];
 		if (!run || !c) throw new Error(`nothing held runs ${command}`);
 		this.#held.delete(run);
-		if (play === "real") this.#real(run, this.home, c);
-		else if (play !== "lost") { appendFileSync(join(runDir(this.home, run), "out.log"), play.out ?? ""); writeFileSync(join(runDir(this.home, run), "exit.json"), JSON.stringify({ code: play.code, at: this.now })); }
+		if (play === "real") this.#real(run, c.dir, c);
+		else if (play !== "lost") { appendFileSync(join(runDir(c.dir, run), "out.log"), play.out ?? ""); writeFileSync(join(runDir(c.dir, run), "exit.json"), JSON.stringify({ code: play.code, at: this.now })); }
 	}
 	get running(): string[] { return [...this.#held.values()].map((x) => x.command); }
 
 	/** The registry's folder, once there is one. */
-	get home(): string { const at = join(this.stateDir, "ship"), name = execFileSync("ls", [at], { encoding: "utf8" }).split("\n").find((n) => /-[0-9a-f]{8}$/.test(n))!; return join(at, name); }
+	get home(): string { const at = join(this.stateDir, "ship"), names = execFileSync("ls", [at], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter((n) => /-[0-9a-f]{8}$/.test(n)); return join(at, names.find((n) => n.startsWith("web-")) ?? names[0]!); }
 	get events(): ShipEvent[] { try { return readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent); } catch { return []; } }
 	get state(): State { return foldAll(this.events); }
 	kinds(): string { return this.events.map((e) => (e.ev === "end" ? `end:${e.result}` : e.ev === "run" ? `run:${e.kind}${e.on ? `@${e.on}` : ""}` : e.ev === "left" ? `left:${e.why}` : e.ev === "back" || e.ev === "hold" ? `${e.ev}:${e.why.is}` : e.ev)).join(" "); }
@@ -148,6 +192,15 @@ export class ShipWorld {
 		git(dir, "push", "-q", "origin", "HEAD:main");
 		return git(dir, "rev-parse", "HEAD");
 	}
+	/** Somebody merges these heads into the base by hand, past sb; or moves the base to a head that holds it, such as sb's own copy. False where that does not go. */
+	hand(...heads: string[]): boolean {
+		const dir = this.remote ? join(this.dir, "byhand") : this.root;
+		if (this.remote) { git(this.root, "fetch", "-q"); if (existsSync(dir)) git(dir, "checkout", "-q", "--detach", "origin/main"); else git(this.root, "worktree", "add", "-q", "--detach", dir, "origin/main"); }
+		const from = git(dir, "rev-parse", "HEAD");
+		try { for (const head of heads) git(dir, "merge", "-q", "--no-edit", head); } catch { git(dir, "merge", "--abort"); git(dir, "reset", "-q", "--hard", from); return false; }
+		if (this.remote) git(dir, "push", "-q", "origin", "HEAD:refs/heads/main");
+		return true;
+	}
 	call(request: Record<string, unknown>): Promise<ShipReply> { return this.ship.request({ lang: "en", role: "main", session: "main-1", cwd: this.root, ...request }); }
 	/** The review of a commit, as a reviewer child of a main reports it. */
 	review(cwd: string, o: { head?: string; ok?: boolean; findings?: { level: string; text: string }[]; agent?: string; child?: string } = {}): Promise<ShipReply> {
@@ -165,9 +218,9 @@ export class ShipWorld {
 		return { ...at, reply: await this.call({ cwd: at.dir, ...over }) };
 	}
 	/** Looks until nothing more is written and no command is started: the real runner looks again as one ends. */
-	async settle(): Promise<void> { for (let n = -1, at = () => this.events.length + this.ran.length; n !== at();) { n = at(); await this.ship.look(); } }
+	async settle(): Promise<void> { for (let n = -1, at = () => this.events.length + this.ran.length + this.tabbed.length, acted = false; acted || n !== at();) { n = at(); await this.ship.look(); acted = await this.#act(); } }
 	async later(ms: number): Promise<void> { this.now += ms; await this.settle(); }
 	/** A new server in the place of the one that is gone. */
-	restart(): void { this.ship.close(); this.ship = this.#open(); }
+	restart(): void { this.ship.close(); this.dead = false; this.ship = this.#open(); }
 	close(): void { this.ship.close(); rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 }); }
 }

@@ -328,6 +328,30 @@ test("a todo with two branches goes with both, and opens when one comes back", a
 	assert.equal(m.status(), "in_progress", "and it does not go again for the one that is left");
 });
 
+test("named as at fault after its merge the todo opens, and a second read that finds nothing closes it again", async () => {
+	let bad = true;
+	await open({ ship: { gate: ["test"] }, agent: () => (bad ? { do: "verdict", ok: false, findings: [{ level: "P1", text: "a.txt is odd", entry: "#1" }] } : { do: "verdict", ok: true }) });
+	const m = main();
+	await w.call({ do: "hold", role: "boss" });
+	const a = await ship("fix/a");
+	await m.look();
+	w.hand(a.head);
+	w.now += MIN;
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	await m.look();
+	assert.deepEqual([m.status(), m.task().returned?.at(-1)?.reason], ["in_progress", "The review found something to repair first: a.txt is odd"]);
+	bad = false;
+	w.now += MIN;
+	assert.ok((await w.call({ do: "go", role: "lead", session: "lead-1" })).ok);
+	await w.settle();
+	await m.look();
+	assert.deepEqual([m.status(), w.state.entries[Object.keys(w.state.entries)[0]!]!.why], ["completed, handed over, settled", undefined]);
+	const writes = m.writes();
+	await m.look();
+	assert.equal(m.writes(), writes);
+});
+
 test("only the session that has the work now moves the todo", async () => {
 	await open({ play: () => "held" });
 	const old = main("main-1"), next = main("main-2");

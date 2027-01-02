@@ -42,7 +42,7 @@ class Tabs {
 			},
 		});
 		this.w.tabs.roles = join(this.w.dir, "roles");
-		write(this.w.dir, { "roles/reviewer.md": readFileSync(new URL("../roles/reviewer.md", import.meta.url), "utf8"), "roles/joiner.md": "---\nname: joiner\ntools: read, bash, ship\n---\n\nYou join.\n", "roles/deployer.md": "You look.\n" });
+		write(this.w.dir, { "roles/reviewer.md": readFileSync(new URL("../roles/reviewer.md", import.meta.url), "utf8"), "roles/tabs/joiner.md": "---\nname: joiner\ntools: read, bash, ship\n---\n\nYou join.\n", "roles/tabs/deployer.md": "You look.\n" });
 	}
 	#made = new Map<string, string[]>();
 	#start(args: string[]): void {
@@ -172,7 +172,7 @@ test("one verdict counts, and only from the tab's own session", async () => {
 	assert.equal((await x.says(own, { do: "verdict", ok: true })).ok, true, "the same tab again hears that it is done");
 	await x.until(() => x.seats().length === 0);
 	assert.deepEqual([x.open(), x.w.state.verdicts.filter((v) => v.run).length, x.started.length], [[], 1, 1], "closed, one verdict, no second tab");
-	assert.equal(x.w.running.length, 1, "the gate runs on");
+	assert.deepEqual([x.w.running, x.w.state.entries[entry!]!.why?.is], [[], "read"], "the one at fault gets off, and the gate ends");
 });
 
 test("a joiner and a deployer end with one word, which names an entry where it must", async () => {
@@ -322,8 +322,7 @@ test("a tab whose join is over is closed without a word, and a reader of an olde
 	x.ask(old, ask, { ...ask, kind: "joiner", step: "a conflict" });
 	await x.until(() => x.started.length === 2);
 	assert.deepEqual([x.runs().map((r) => r.end?.result), cameOf(x.w.state, old), cameOf(x.w.state, ask)], [["stopped", undefined], undefined, "working"]);
-	x.w.push({ "b.txt": "two\n" });
-	x.w.release("test", { code: 0 }); // the base moved, so the entry comes back and the join is over
+	assert.ok((await x.w.call({ do: "withdraw" })).ok);
 	await x.until(() => !x.w.state.join && x.seats().length === 0);
 	assert.deepEqual([x.runs()[1]!.end?.result, x.runs("joiner")[0]!.end?.result, x.open(), x.started.length], ["stopped", "stopped", [], 2]);
 });
@@ -338,7 +337,7 @@ test("three at most on a computer, and never two in one folder", async () => {
 	await x.still();
 	const where = (s: { cwd: string }) => s.cwd.split("/").at(-1)!.replace(/-.*/, "");
 	assert.deepEqual(x.started.map(where).sort(), ["deploy", "read", "ship"]);
-	const say = (s: { session: string }) => x.says(s.session, s.session.includes("read") ? { do: "verdict", ok: true } : s.session.includes("joiner") ? { do: "gate" } : { do: "again" });
+	const say = (s: { session: string; cwd: string }) => x.says(s.session, s.session.includes("read") ? { do: "verdict", ok: true } : s.session.includes("joiner") ? { do: "gate", cwd: s.cwd } : { do: "again" });
 	await say(x.started.find((s) => where(s) === "ship")!);
 	await x.until(() => x.started.length === TABS + 1);
 	assert.equal(where(x.started[3]!), "deploy", "a place, but the folder of the second reader is still taken");

@@ -1,5 +1,5 @@
 import type { Tier } from "./events.ts";
-import { git } from "./git.ts";
+import { git, mergeTrees } from "./git.ts";
 
 // What sb works out of an entry's diff (docs/specs/2027-01-01-ship-registry.md, "What sb fills in"): its size, its tier, whether something in it cannot be undone, its tickets and its title. No agent's word is in it.
 
@@ -12,11 +12,18 @@ const DEPLOYS = /(^|\/)(\.github|\.gitlab|\.circleci|\.buildkite|deploy(ment|men
 const NAMED = /auth(?!or(?!i))|permission|policy|policies|tenant|billing|payment|invoice|security/i;
 const QUIET = /(^|\/)(tests?|__tests__|specs?|docs?)\/|\.(test|spec)\.\w+$|\.(md|mdx|txt|rst|adoc)$/i;
 const DROPS = /\b(DROP|RENAME|TRUNCATE)\s+\w|\bDELETE\s+FROM\b|\b(drop|rename|remove|truncate|delete)_?(column|table|index|field|model|foreign_?key|constraint|schema|enum)\b/i, DOWN = /\bdown(grade)?\b/i;
+/** A repair of a reviewed head up to this size needs no second review, unless it is strict by itself. */
+export const REPAIR_LINES = 200;
 const STRICT_LINES = 1000, LIGHT_LINES = 200, LIGHT_FILES = 8;
 
 /** What `head` changes since it left `base`. */
-export async function derive(root: string, base: string, head: string): Promise<Diff> {
-	const from = await git(root, ["merge-base", base, head]);
+export const derive = async (root: string, base: string, head: string): Promise<Diff> => measure(root, await git(root, ["merge-base", base, head]), head);
+/** What `head` changes since a commit in it was reviewed, without what came from the base. Undefined where git cannot tell the two apart. */
+export async function sinceReview(root: string, base: string, reviewed: string, head: string): Promise<Diff | undefined> {
+	const plain = await mergeTrees(root, reviewed, await git(root, ["merge-base", base, head]));
+	return plain.conflicts ? undefined : measure(root, plain.tree, head);
+}
+async function measure(root: string, from: string, head: string): Promise<Diff> {
 	const rows = (await git(root, ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", from, head])).split("\0").filter(Boolean).map((row) => { const [plus, minus, ...path] = row.split("\t"); return { path: path.join("\t"), lines: (Number(plus) || 0) + (Number(minus) || 0) }; });
 	const own = rows.filter((r) => !GENERATED.test(r.path)), lines = own.reduce((sum, r) => sum + r.lines, 0), paths = rows.map((r) => r.path);
 	const code = own.filter((r) => !QUIET.test(r.path)), codeLines = code.reduce((sum, r) => sum + r.lines, 0);

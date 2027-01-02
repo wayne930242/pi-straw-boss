@@ -29,7 +29,7 @@ test("the server answers ship with the owners' names that are there now, and tel
 		assert.ok((await ask({ do: "on", role: "boss" })).ok);
 		assert.ok((await ask({ do: "hold", role: "boss" })).ok);
 		git(w.root, "checkout", "-q", "-b", "fix/a");
-		commit(w.root, { "a.txt": "two\n" });
+		commit(w.root, { "auth.ts": "two\n" });
 		assert.match(String((await ask({})).error), /needs a review/);
 		assert.match(String((await ask({ do: "list" })).text), /paused/i);
 		ship.close();

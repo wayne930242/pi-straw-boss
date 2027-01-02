@@ -104,7 +104,7 @@ test("a base that is red blames nobody: the lane stops, only an urgent one tries
 	await w.entry("fix/b", { "b.txt": "repaired\n" }, { urgent: "main is red" });
 	await w.settle();
 	assert.deepEqual([entry(2).state, w.state.holds, at(0).entries], ["merged", {}, [entry(2).id]]);
-	assert.equal(entry(1).why?.is, "behind", "the first version joins reviewed heads on the present base only");
+	assert.equal(entry(1).state, "merged", "and the others go on, on the base as it is now");
 });
 
 test("a red base goes on by itself once it moved and the step passes on it, and an urgent one tries each base once", async () => {
@@ -118,7 +118,7 @@ test("a red base goes on by itself once it moved and the step passes on it, and 
 	w.push({ "b.txt": "repaired\n" });
 	await w.later(10 * MIN);
 	assert.match(w.kinds(), /run:gate@base end:ok go/);
-	assert.deepEqual([w.state.holds, entry(1).why?.is], [{}, "behind"]);
+	assert.deepEqual([w.state.holds, entry(1).state], [{}, "merged"]);
 });
 
 test("a gate that changes tracked files is red, with their names", async () => {
@@ -130,15 +130,18 @@ test("a gate that changes tracked files is red, with their names", async () => {
 	assert.equal(w.state.versions.length, 0);
 });
 
-test("a base that moved while the gate ran is never pushed over: the entry comes back", async () => {
+test("a base that moved while the gate ran is never pushed over: the entry is joined, tested and read again on it", async () => {
 	await open({ play: plays({ test: "held" }) });
 	await w.entry("fix/a", { "a.txt": "two\n" });
 	await w.settle();
 	const theirs = w.push({ "b.txt": "theirs\n" });
 	w.release("test", { code: 0 });
 	await w.settle();
-	assert.deepEqual([w.tip(), entry(1).why?.is], [theirs, "behind"]);
-	assert.match(w.told.at(-1)!.text, /Merge main into it and have that reviewed/);
+	assert.deepEqual([w.tip(), w.running, w.state.join!.rounds.map((r) => [r.base === theirs, r.moved])], [theirs, ["test"], [[false, undefined], [true, true]]]);
+	w.release("test", { code: 0 });
+	await w.settle();
+	assert.deepEqual([entry(1).state, show("b.txt"), w.tabbed.map((t) => t.head)], ["merged", "theirs", [at(0).commit]], "it was reviewed on the old base, so a reader reads it on this one");
+	forward(theirs);
 });
 
 test("a base that moves in the second of the push is not pushed over either", async () => {
@@ -148,11 +151,10 @@ test("a base that moves in the second of the push is not pushed over either", as
 	commit(other, { "b.txt": "theirs\n" }, "direct");
 	// The clone's own hook runs in sb's push, after sb read the base and before the remote takes it.
 	hook(join(w.root, ".git"), "pre-push", `while read -r _ _ to _; do case "$to" in refs/heads/main) git -C '${other}' push -q origin HEAD:main ;; esac; done`);
-	const { head } = await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.entry("fix/a", { "a.txt": "two\n" });
 	await w.settle();
-	assert.equal(w.tip(), git(other, "rev-parse", "HEAD"));
-	assert.equal(entry(1).why?.is, "behind");
-	assert.throws(() => git(w.origin, "merge-base", "--is-ancestor", head, "main"));
+	assert.deepEqual([entry(1).state, w.events.filter((e) => e.ev === "round").length, at(0).unchecked], ["merged", 2, undefined]);
+	forward(git(other, "rev-parse", "HEAD"));
 });
 const hook = (gitDir: string, name: string, script: string) => { mkdirSync(join(gitDir, "hooks"), { recursive: true }); writeFileSync(join(gitDir, "hooks", name), `#!/bin/sh\nunset $(git rev-parse --local-env-vars)\n${script}\n`, { mode: 0o755 }); };
 
@@ -174,7 +176,7 @@ test("a release commit on the base keeps the gate and the read, and one with ano
 	w.push({ "package.json": '{ "name": "web", "version": "1.0.2", "main": "other.js" }\n' }, "release 1.0.2 and more");
 	w.release("test", { code: 0 });
 	await w.settle();
-	assert.equal(entry(2).why?.is, "behind");
+	assert.deepEqual([entry(2).state, w.running, w.state.join!.rounds.length], ["ready", ["test"], 2]);
 });
 
 test("a refused push stops the lane and names merge; go starts anew with the settings on the base", async () => {
@@ -254,7 +256,7 @@ test("a base that moves while merge runs does not end it, and what it merged lat
 	git(other, "push", "-q", "origin", "HEAD:main");
 	w.release(BOT, { code: 75 });
 	await w.settle();
-	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds.lane?.why.is], ["merged", w.tip(), true, "another-tree"]);
+	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, at(1).entries, at(1).commit, at(1).unchecked, w.state.holds], ["merged", w.tip(), true, [], w.tip(), undefined, {}], "its tip is tested and read by itself next");
 });
 
 test("a branch somebody merged by hand while it waited is a version nobody tested", async () => {
@@ -264,7 +266,7 @@ test("a branch somebody merged by hand while it waited is a version nobody teste
 	git(w.root, "push", "-q", "origin", `${head}:refs/heads/main`);
 	assert.ok((await w.call({ do: "go", role: "boss" })).ok);
 	await w.settle();
-	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds.lane?.why.is], ["merged", head, true, "another-tree"]);
+	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, at(1).entries, at(1).commit, at(1).unchecked], ["merged", head, true, [], head, undefined]);
 });
 
 test("merge that runs into its limit stops the lane, and what it merged all the same counts", async () => {
@@ -292,23 +294,6 @@ test("with merge, a release commit on the base keeps the gate, and the bot's own
 	assert.deepEqual([entry(1).state, at(0).unchecked, at(0).commit, w.events.filter((e) => e.ev === "round").length], ["merged", undefined, w.tip(), 1]);
 });
 
-test("another tree on the base after merge stops the lane, until its tip was reviewed and tested", async () => {
-	const both = `git config user.name bot && git config user.email bot@acme.example && git checkout -q --detach origin/main && git merge -q --no-ff --no-commit "$SHIP_COMMIT" && echo more > b.txt && git commit -qam both && git push -q origin HEAD:refs/heads/main`;
-	await open({ ship: { gate: "test", merge: both }, play: plays({ [both]: "real" }) });
-	await w.entry("fix/a", { "a.txt": "two\n" });
-	await w.settle();
-	assert.deepEqual([at(0).unchecked, w.state.holds.lane?.why.is, entry(1).state], [true, "another-tree", "merged"]);
-	assert.match(w.told.at(-1)!.text, /What was merged is not what was tested/);
-	const go = () => w.call({ do: "go", role: "lead", session: "lead-1" });
-	assert.match(((r) => (r.ok ? "" : r.error))(await go()), /has no good review yet/);
-	const other = join(w.dir, "other");
-	git(w.dir, "clone", "-q", w.origin, other);
-	await w.review(other);
-	assert.ok((await go()).ok);
-	await w.settle();
-	assert.deepEqual([at(1).entries, at(1).commit, at(1).unchecked, w.state.holds], [[], w.tip(), undefined, {}], "the tip is a version of its own");
-});
-
 test("a review that turns bad after ship sends the entry back before it is merged", async () => {
 	await open({ ship: { gate: "test" } });
 	assert.ok((await w.call({ do: "hold", role: "boss" })).ok);
@@ -319,7 +304,7 @@ test("a review that turns bad after ship sends the entry back before it is merge
 	assert.deepEqual([entry(1).state, entry(1).why?.is, w.tip(), w.state.versions.length], ["back", "read", from, 0]);
 });
 
-test("a bad review while merge runs neither ends it nor loses what it merged", async () => {
+test("a bad review while merge runs neither ends it nor loses what it merged, and the base is read by itself after it", async () => {
 	await open({ ship: { gate: "test", merge: BOT }, play: plays({ [BOT]: "held" }) });
 	const { dir } = await w.entry("fix/a", { "a.txt": "two\n" });
 	await w.settle();
@@ -329,10 +314,11 @@ test("a bad review while merge runs neither ends it nor loses what it merged", a
 	assert.deepEqual(w.running, [BOT]);
 	w.release(BOT, { code: 1 });
 	await w.settle();
-	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds], ["merged", w.tip(), undefined, {}]);
+	assert.deepEqual([entry(1).state, at(0).commit, w.state.versions.map((v) => v.unchecked), w.state.holds], ["merged", w.tip(), [true, undefined], {}], w.kinds());
+	assert.match(w.kinds(), /merged join round run:read run:gate end:ok verdict end:ok merged$/);
 });
 
-test("two submodule pointers that move side by side: one is merged, the other has to catch up, and the lane goes on", async () => {
+test("two submodule pointers that move side by side are joined", async () => {
 	await open({ ship: { gate: "test" } });
 	const bump = (dir: string, path: string, to: string) => { git(dir, "update-index", "--add", "--cacheinfo", `160000,${to.repeat(40)},${path}`); git(dir, "commit", "-q", "-m", `bump ${path}`); return git(dir, "rev-parse", "HEAD"); };
 	const seed = w.branch("seed", {}).dir;
@@ -340,7 +326,7 @@ test("two submodule pointers that move side by side: one is merged, the other ha
 	git(w.root, "push", "-q", "origin", `${bump(seed, "apps/web", "1")}:refs/heads/main`);
 	for (const app of ["api", "web"]) { const { dir } = w.branch(`bump/${app}`, {}); bump(dir, `apps/${app}`, "2"); await w.review(dir); assert.ok((await w.call({ cwd: dir })).ok); }
 	await w.settle();
-	assert.deepEqual([entry(1).state, entry(2).state, entry(2).why?.is, w.state.holds, w.log], ["merged", "back", "behind", {}, []]);
+	assert.deepEqual([entry(1).state, entry(2).state, w.state.holds, w.log], ["merged", "merged", {}, []]);
 });
 
 test("a command that says not now all night is told once", async () => {
@@ -514,10 +500,9 @@ test("go starts a new join with the settings on the base, also where sb would tr
 	w.play = plays({ door: { code: 75 } });
 	assert.match(await go(), /with a new join/);
 	assert.ok(w.events.some((e) => e.ev === "left" && e.join === first && e.why === "go"));
-	assert.equal(entry(1).why?.is, "behind", "the settings are a change of the base: this one has to catch up");
+	assert.equal(w.state.join!.settings.merge, "door");
 	w.play = plays({ door: "held" });
-	await w.entry("fix/b", { "b.txt": "two\n" });
-	await w.settle();
+	await w.later(16 * MIN);
 	for (let i = 0; i < 4; i++) { w.release("door", { code: 75 }); await w.settle(); await w.later(HOUR); }
 	assert.deepEqual([w.state.holds.lane?.why.is, w.running], ["not-now", ["door"]]);
 	const second = w.state.join!.id;
@@ -566,7 +551,7 @@ test("a wrong ship.json before the first join lets nothing be joined, and its re
 	assert.match(w.told[0]!.text, /Until then nothing is joined; it goes on by itself afterwards\.$/);
 	w.push({ ".straw-boss/ship.json": '{ "gate": "test" }' });
 	await w.later(MIN);
-	assert.deepEqual([w.state.holds, entry(1).why?.is], [{}, "behind"], "it was joined: the repair is a change it lacks");
+	assert.deepEqual([w.state.holds, entry(1).state], [{}, "merged"]);
 	await w.entry("fix/b", { "b.txt": "two\n" });
 	await w.settle();
 	assert.equal(entry(2).state, "merged");
@@ -775,6 +760,6 @@ test("a gate that outlives its server is watched, not started again; its worktre
 	assert.equal(w.ran.length, 1);
 	assert.ok((await w.call({ do: "withdraw" })).ok);
 	await w.settle();
-	assert.deepEqual([w.running, w.state.join, w.kinds().split(" ").slice(-3)], [[], undefined, ["gone", "left:empty", "end:stopped"]]);
+	assert.deepEqual([w.running, w.state.join, w.kinds().split(" ").slice(-3)], [[], undefined, ["gone", "end:stopped", "left:empty"]]);
 	assert.ok(existsSync(join(w.ran[0]!.cwd, "a.txt")));
 });

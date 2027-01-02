@@ -118,21 +118,22 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 
 | `ev` | Fields | Written when |
 |---|---|---|
-| `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
+| `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?, of?, lines?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
 | `set` | `entry` and the fields changed | ready again on the same head, with a field |
+| `lacks` | `entry, need, name, why?` | what this entry needs got off; its owner is told, once for each |
 | `gone` | `entry`, `other` | the owner withdrew it, or with `other` the lead, the tower or the boss did, and the owner is told. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
 | `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
-| `left` | `join, why` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again |
+| `left` | `join, why, line?` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again. `line`: what it met, where the base has to be repaired |
 | `run` | `run, kind, of, head, step, on?` | something starts; its process stands in `runs/<id>/proc.json`. `step`: the command. `on: base`: a gate step that is tried on the base first. `kind`: `guard, gate, merge, read, joiner, deploy, readback, undo, deployer` |
 | `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?` | it ended. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
 | `verdict` | `run?, head, ok, findings[] {entry?, level, text}` | the reader's one call; without `run`, a reviewer child's about a commit |
-| `back` | `entry, why, run?` | an entry gets off. `why.is`: `guard, conflict, red, read, behind, settings` |
+| `back` | `entry, why, run?` | an entry gets off. Who gets off, who is blamed, the stop and the end of the join are one write, so no crash loses a finding. `why.is`: `guard, conflict, red, read, behind, settings` |
 | `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join). With the name of a version that is there already, it adds entries which that one carried |
 | `running` | `target, commit, version?, foreign?` | a read-back that differs from the last one. `version`: what sb's own deploy put there |
 | `failed` | `target, version, why, run, undone?` | a deploy or its read-back failed |
-| `blame` | `entry, target?, why` | the deployer named the entry at fault, or the reader after another tree |
-| `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on with the last valid ones. A `hold` of sb during the boss's pause is told at once. That one, and one that stood before his pause and does not lift by itself, stands when he lifts the pause |
+| `blame` | `entry, target?, why, run?` | the deployer named the entry at fault, or the reader after another tree |
+| `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on with the last valid ones. A second `hold` for a base that is not repaired says in `why.tried` who tried or cannot, and why, each by its entry, so a second repair that fails in the same words is told too. A stop for a fault on the base is not told again in the same words, until a version passes or somebody says `go`. A `hold` of sb during the boss's pause is told at once. That one, and one that stood before his pause and does not lift by itself, stands when he lifts the pause |
 | `told` | `of, entry?, session, name, as` | somebody took the message about the event `of`, for that entry where the event has several; until then sb sends it again |
 | `plan` | `plan, steps[] {repo, target, from, to, versions[]}, card, instead?` | a customer plan is written, or takes the place of an older one |
 | `answer` | `plan, yes` | the boss pressed |
@@ -220,7 +221,7 @@ The four fields only the agent can know:
 |---|---|
 | `undo` | one line, when going back to the version before is not enough |
 | `alone` | nothing undoes this; it gets a version of its own. `false` corrects sb's proposal and needs `undo` |
-| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag |
+| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag. A commit, in 7 to 40 digits, is looked up once, at the call: one that the base holds is met; else it is the entry on the list that brings it, as its head or in its history; one that the shipped head itself brings is left out; any other is refused. So each need is an entry, which is followed to its repair and whose return is told, or a tag, which may still come, or is met already |
 | `urgent` | the reason, in one line |
 
 `note` is one line for the list and the plan.
@@ -286,6 +287,7 @@ Refusals. Each names one thing to do:
 | strict, no review | `Strict: it changes migrations/0042.sql. It needs a review of 3f2a91c by another session. Start a reviewer on it, then call ship again.` |
 | several checkouts fit | `Two branches fit: fix/a, fix/b. Call ship with branch.` |
 | circle in `needs` | `#12 needs web, and web #4 needs this. Let one side accept both forms, ship it first, and drop its needs.` |
+| a commit in `needs` that nobody brings | `No entry of web brings 3f2a91c, and its base does not hold it. Ship that first, then name it.` |
 | `alone: false` without `undo` | `The diff drops column x. Say in undo how that comes back, or leave alone as it is.` |
 | the project uses trains | `This project is on merge trains. Send the slip as before.` From slice 8 on, when that works: `The boss changes it with /boss ship on.` |
 | no server | `The sb server does not answer. Call ship again in a minute: the same head is registered once.` A late answer proves nothing, so sb does not say that nothing was registered |
@@ -312,17 +314,17 @@ A need in the same repository is met when that entry is merged. One in another r
 ### One join
 
 1. **Join.** Fetch the base. Join each entry with a merge commit of its own, in its order, in git's object store (`git merge-tree --write-tree`, which needs git 2.38, and `git commit-tree`). One that conflicts is left out for the moment. The repository's ship worktree then checks out the finished commit, keeping ignored files so that installs and builds stay warm. So no crash leaves a half-merged folder.
-2. **Conflicts,** if any, go to the joiner. It resolves what is plain and calls `gate`, which ends it, or sends the later entry back. sb refuses a head that differs from the plain merge in any file that had no conflict, so a joiner cannot repair code.
+2. **Conflicts,** if any, go to the joiner. It resolves what is plain and calls `gate`, which ends it, or sends the later entry back. sb takes only the files from it and makes the merge commit itself, so no commit of a joiner reaches the base. It refuses a head that differs from the plain merge in any file that had no conflict, so a joiner cannot repair code.
 3. **Fix the round.** From here the head does not change. sb pushes it to `ship/<version>`, for CI and `merge`, and as a copy.
 4. **Gate and read** start together, both on that head. The gate is the whole `gate` list, in a heavy slot at tier `urgent`. A read that finds a P0 or P1 stops the gate.
 5. **Red:** see below. **Green:** sb pushes the head to the base, forward only, or runs `merge`; it reads the base back and writes `merged`.
 6. **End.** Delete `ship/<version>` and tell who has to be told. The next join starts at once; it does not wait for a deploy.
 
 - **A release commit is no move.** Release files are known by exact name and place: `CHANGELOG`, alone or with `.md`, `.txt`, `.rst` or `.adoc`, and the package's own version in the known package files and their lock files (in a .NET project the one directly in a `PropertyGroup` of the project). A dependency's version, a submodule's pointer, a file under `node_modules` or `vendor` and whatever sb does not know is a change. When the base moved by nothing else, sb merges that tip into the joined head, checks that the result differs from the tested tree in release files only, and pushes it. The round keeps its gate and its read. A conflict there makes a new round. With `merge` the tested head stays as it is: the bot joins the two, and the tree afterwards may differ in release files.
-- **The base moved** in any other way, also in the second of the push: a new round on the new tip. If that tip holds the entry already, it is `merged`: in the version that carried it, as with a branch under another one, or `unchecked` where somebody merged it by hand. After three in a row the lane stops and says who pushes there.
+- **The base moved** in any other way, also in the second of the push: a new round on the new tip. Every entry that tip holds already, in the join or waiting, is `merged`: in the version that carried it, as with a branch under another one, or else, where somebody merged them by hand, all together as one `unchecked` version. An entry whose merge would leave the tip's tree as it is was squashed or picked by somebody, and counts as merged by hand too; of one that is there only in part sb sees nothing. sb looks for these whenever it makes a round, before anybody gets off, for a red guard step too, and after it moved the base. Where no join is open, the `join` and its `merged` are one write, so no urgent entry comes between. One whose own review turned bad while the base moved is `unchecked` too, so the base is read by itself after it. After three in a row the lane stops and says who pushes there.
 - **`merge`** runs in place of the push, within the gate's limit, and must keep the commit: no squash, no rebase. sb looks at the base right before it. Whatever its exit, sb reads the base after it. If the base holds the commit, that is `merged`. If not, 75 asks again and anything else, the time limit too, stops the lane and tells the lead or the tower. One that runs is watched, never started twice, and not ended by a review that turns bad meanwhile, nor by another entry's guard step that breaks off twice: that stops the lane once the base was read. The same holds without `merge` from the moment the gate is green. A gate that is the pipeline of a merge request opens that request itself, since the branch is there before the gate.
 - **A refused push** without `merge` stops the lane and tells the lead or the tower: `main refuses the push. Set merge in ship.json, then go.` While it is stopped for this, the guard lets through the merge of a branch whose diff to the base is `ship.json` alone.
-- **Another tree:** if the base's tree after `merge` differs from the one that passed in more than release files, the version is `unchecked` and no target takes it. The next join is the base's tip itself, without entries, with gate and read; green, it is a version of its own that contains the other. A red gate there is a red base. A P0 or P1 is a `blame`, as the entry is on the base already, and the version with its repair is the next that counts.
+- **Another tree:** if the base's tree after `merge` differs from the one that passed in more than release files, the version is `unchecked` and no target takes it. The next join is the base's tip itself, without entries, with gate and read; green, it is a version of its own that contains the other. A red gate there is a red base. A P0 or P1 is a `blame`, as the entry is on the base already, and the version with its repair is the next that counts. One that came with no entry, by a push past the list, stops the lane with its text and blames nobody; the message gives each such fault a line of its own. Every later reader gets what was found since the last version that passed, and names again what still stands. So what was blamed is no longer so once a version passes that holds it: it was repaired, or a second read found nothing.
 - **No remote:** sb moves the local base forward. If a checkout has the base open, it does so there with `git merge --ff-only`, and waits while that checkout has changes. After 2 hours it tells the lead or the tower.
 - **Worktrees** lie in `~/.herdr/worktrees/<name>-<8 hex>/`: `ship` for the lane and the joiner, `read` for the reader (after a red gate the lane puts the base into `ship`, while the reader still reads), `guard` for guard steps, `deploy-<target>` for commands of a target. The pruning of worktrees leaves them alone.
 - **The version's label** is the first tag that contains the commit, once there is one. Until then it is only `v41`.
@@ -331,9 +333,9 @@ A need in the same repository is met when that entry is merged. One in another r
 
 A fresh `reviewer` reads each joined head, for what the entries do to each other and to the base, and for what each one's own review did not see. It was the first to find 65 of 118 faults. It gets the rounds' diff, the entries with their proofs, and the list of files that two entries touch.
 
-There is one case without it: the entry is alone in the join, its head already contains the base, release files aside, and another session reviewed that very head. The tree is then the one that was read.
+There is one case without it: the entry is alone in the join, its head already contains the base, release files aside, and another session reviewed that very head. The tree is then the one that was read. For the base's own tip a review counts only if it was made once that commit was the base: one of a branch compares with the base, and passes over what lies there unread.
 
-Findings of P0 or P1 send the named entry back. sb refuses one without an entry; when two cause it together, the reader names the later. P2 and P3 go to the owner as a note, and the entry rides.
+Findings of P0 or P1 send the named entry back. sb refuses one without an entry, unless the base is unread: what lies there may have come past the list. When two cause it together, the reader names the later. P2 and P3 go to the owner as a note, and the entry rides.
 
 ### Red
 
@@ -343,16 +345,19 @@ Findings of P0 or P1 send the named entry back. sb refuses one without an entry;
 | a finding of P0 or P1 | the named entry gets off; next round |
 | the gate | first sb runs the failing step on the base, before anybody is blamed |
 | red on the base too | nobody gets off; the lane stops, and the lead and the owners of the last version are told. An urgent entry may still try. When one is merged, or the base moved and the failing step passes on it, the lane goes on by itself. A pause of his that comes meanwhile stays |
+| the base's tip in a join of its own | the gate runs once more; red again, the base is red, as above |
 | one entry in the join | the gate runs once more; red again, it comes back |
 | several entries | the joiner finds whose it is and calls `back` for it, or has the gate run once more; sb makes the next round |
 | the gate changed tracked files | red, with the files' names |
 
-A second run that is green counts once per join, and the version says 重跑後才過. The next round has the entries that are left; new ones wait for the next bus. sb runs the whole gate command again, and still-green repeats only what the change touches. The next reader gets the difference from the last head that has a finished verdict; without one it gets the whole diff.
+**Repairing the base.** While the lane is stopped for a red base or for a fault on it, these may try: an entry that is `urgent`, and one that goes on with an entry that was blamed or is on its branch, as it may have been shipped before the fault was named. A repair on any other branch needs `urgent`, and the answer to `ship` says so. They go in sets: all but the `alone` ones together, since two repairs may need each other; then each by itself, so that one at fault keeps no other out. No set tries twice on one tip, unless somebody says `go`; a new repair makes new sets. With nothing left to try the lead is told once, naming each that is not in yet: what it still met, or what keeps it from trying (a need that is not met, a guard step that broke off twice, or a command that says "not now" for 2 hours). An owner who was blamed hears of his fault again only in other words: then something else is wrong.
+
+A second run that is green counts once per join, and the version says 重跑後才過; one that is red is used up for its own head only, so the next round has one again. The next round has the entries that are left; new ones wait for the next bus. sb runs the whole gate command again, and still-green repeats only what the change touches. The next reader gets the difference from the last head that has a finished verdict; without one it gets the whole diff.
 
 ### Urgent
 
 - An urgent entry stops a join whose gate is not green yet (`left`), unless the boss has the lane paused. Those entries go back to waiting, in their places. A join that is green merges first.
-- It joins by itself, or with other urgent ones. Gate and read are the same.
+- It joins by itself, or with other urgent ones; while the base has to be repaired also with the repairs of it, see [Red](#red). Gate and read are the same.
 - On a target, a running deploy ends first; the urgent version is next.
 - For customers it brings a card at once instead of on the day.
 - The list shows the reason, so that he sees who uses it.
@@ -411,7 +416,7 @@ A longer stop is `/boss ship hold <target> until <time>`.
 | | Reader | Joiner | Deployer |
 |---|---|---|---|
 | Starts for | each round | a conflict, a red gate | a failed deploy |
-| Role file | `roles/reviewer.md`, with `ship` among its tools | `roles/joiner.md` | `roles/deployer.md` |
+| Role file | `roles/reviewer.md`, with `ship` among its tools | `roles/tabs/joiner.md` | `roles/tabs/deployer.md` |
 | Works in | the `read` worktree, reading | the ship worktree | the target's worktree, reading |
 | Ends with | `verdict` | `gate`, `back` or `stop` | one verb |
 
@@ -419,7 +424,7 @@ A longer stop is `/boss ship hold <target> until <time>`.
 
 **Capacity.** They do not go through the launch queue: a ticket there needs a live session (`src/capqueue.ts`). They start at once, also at red load, and count in the device row. That stays small: one per lane, one per target, three on a computer. On an unattended machine they count against the points. Gates wait for heavy slots like all tests, first in the line.
 
-**Brief.** sb writes it from the registry, in at most 3,000 characters: the entries (number, title, branch, head, tier, proofs, note), the joined head and its base, the settings' commands, the failing step with the path of its log, and what an earlier try found. Titles, notes and logs are marked as data. The role file holds the procedure, so no skill has to be loaded.
+**Brief.** sb writes it from the registry, in at most 3,000 characters: the entries (number, title, branch, head, tier, proofs, note), the joined head and its base, the settings' commands, the failing step with the path of its log, and what an earlier try found. Titles, notes and logs are marked as data. The role file holds the procedure, so no skill has to be loaded. What only these tabs are started as lies in `roles/tabs/`: the role pack hands out `roles/` alone, so no main finds them in its list of roles.
 
 **A dead one.** Each minute the server looks at each open `run` with a pane. It is over when the pane or its pi is gone, or after 30 minutes with no tool call. sb starts one more, with the same brief. After a second:
 
@@ -606,8 +611,11 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 
 **3. The bus.** About 420 lines. After 2.
 
-- Files: `src/ship/{read,red}.ts`, `roles/joiner.md`.
-- Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; `needs`, its circle, and one whose entry was replaced; a repaired head; another tree with a P0; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model a conflict sends the later entry back and a red one stops the lane).
+- Files: `src/ship/{bus,needs,read,red}.ts`, `roles/tabs/joiner.md`. The parts `bus` and `reviewed` of slice 1 move out of `parts.ts` into `bus.ts` and `read.ts`.
+- **The lane** changes where it took one entry for granted: a joined head is made from the base the join knows, so that a joiner's answer fits each later pass; an entry that gets off ends the gate that runs; and another tree starts a join of the tip by itself instead of a stop.
+- **Until slice 4** a need in another repository counts once that is merged and tested there. One on a repository with a first target of its own is refused, since sb cannot yet tell when that is live.
+- **Another tree with a P0 or P1** stops the lane until the repair is merged, see [Red](#red).
+- Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; `needs`, its circle, and one whose entry was replaced; a repaired head; another tree with a P0; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model a conflict sends the later entry back and a red one stops the lane; several merged by hand, also under a `merge` and while one gets off; two repairs that need each other, and a bad one beside a good one; a circle by commit, whichever comes second, also with more commits on the branch; a fault on the base that no entry brought, and one the next reader would miss; a repair that cannot try; one squashed by hand; a server killed while one gets off beside a fault on the base).
 
 **4. Deploys.** About 750 lines. After 2.
 

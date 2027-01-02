@@ -42,7 +42,7 @@ export const STEP_WORDS: Record<LaneStep, Words> = {
  * Why something came back, failed, stopped or is held. `is` has its words in `WHY_WORDS`.
  * `text`: one plain line by the reader, the joiner, the deployer or the boss. `raw`: where none of them was asked, the line of the log that names the failure, else its last line.
  */
-export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true }
+export interface Why { is: WhyCode; text?: string; raw?: string; /** The command ran twice, red both times. */ twice?: true; /** On a stop for the base: the entries that tried to repair it since, with what each still met. `entry`: its id, as a newer head keeps its place. */ tried?: { place: number; entry?: string; line?: string }[] }
 export type WhyCode =
 	// an entry came back
 	| "guard" | "conflict" | "red" | "read" | "behind" | "settings"
@@ -104,6 +104,8 @@ export interface ShipEntryView {
 	seen?: true;
 	/** What it waits for: `#3`, `api #4`, `web@1.4.0`. */
 	waits?: string[];
+	/** So many lines were changed after its review, and nobody reviewed them by themselves. */
+	repaired?: number;
 	/** Nothing undoes it: it ships in a version of its own. */
 	alone?: true;
 	undo?: string; note?: string;
