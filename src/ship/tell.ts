@@ -80,7 +80,7 @@ export function createTell(d: PartDeps): Part {
 		if (owner) {
 			/** Only who has its todo hears of it. */
 			const add = (words: string | undefined, session: string) => [words, o.is === "merged" || o.is === "lacks" ? "" : todoOpens(d.lang(), entry!, session)].filter(Boolean).join(d.lang() === "zh" ? "" : " ");
-			const took = heir ? await ask(heir, add(body, heir.session), o) : await d.absent(owner.session, what, add(way, owner.session), messageId("ship", d.id, o.n, o.entry ?? "", owner.session));
+			const took = heir ? await ask(heir, add(body, heir.session), o) : await d.absent(owner.session, what, [...log, add(way, owner.session)].filter(Boolean).join("\n"), messageId("ship", d.id, o.n, o.entry ?? "", owner.session));
 			if (heir && took === "delivered") return told(heir, "owner");
 			if (typeof took === "object") return told(took, "owner");
 			if (took === "opening" || (took !== undefined && took !== "failed" && d.now() - Math.max(o.at, born) < WAIT_MS)) return;

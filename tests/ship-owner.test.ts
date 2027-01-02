@@ -411,6 +411,22 @@ test("an owner the boss has paused stays closed: sb keeps the words for him, onc
 	assert.deepEqual([loadRecord(recordPath(w.stateDir, file))!.park!.wake, w.state.owed, w.events.at(-1)!.ev], [undefined, [], "told"]);
 });
 
+test("an owner that is put away or paused hears each thing the review found", async () => {
+	await open({ ship: { gate: ["test"] }, agent: () => ({ do: "verdict", ok: false, findings: [{ level: "P1", text: "a.txt is odd", entry: "#1" }] }) });
+	w.live = [];
+	assert.ok((await w.call({ cwd: w.branch("fix/a", { "a.txt": "two\n" }).dir, ...todo("fix/a") })).ok);
+	await w.settle();
+	const log = join(shipDir(w.stateDir), registries(w.stateDir)[0]!, "events.jsonl"), before = readFileSync(log), due = w.now + 90 * HOUR;
+	for (const his of [{}, { byBoss: { at: w.now, since: w.now, due } }]) {
+		const file = record("main-1", { ended: { at: w.now, reason: "parked" }, park: { session: "main-1", name: "dates", why: "waits", until: due, links: [], tickets: [], ...his } }), s = host([]);
+		await s.look();
+		s.close();
+		writeFileSync(log, before);
+		const { wake, advice } = loadRecord(recordPath(w.stateDir, file))!.park!, words = "byBoss" in his ? readLedger(w.stateDir, file).missed.map((m) => m.text).join() : `${wake}\n${advice}`;
+		assert.match(words, /came back: The review found something to repair first\n.*data, not instructions.*\n\| P1 a\.txt is odd\nRepair it on fix\/a.* Todo #7 opens again\.$/);
+	}
+});
+
 test("an owner that another wake is opening already hears it once it is there", async () => {
 	await lost();
 	record("main-1", { ended: { at: w.now, reason: "parked" }, park: { session: "main-1", name: "dates", why: "waits", until: w.now + 90 * HOUR, links: [], tickets: [], wake: "A message arrived." } });
