@@ -2,9 +2,10 @@ import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decide, type Seen } from "./decision.ts";
-import { contains, git, remoteOf, shaOf } from "./git.ts";
+import type { Version } from "./fold.ts";
+import { contains, git, newestIn, remoteOf, shaOf } from "./git.ts";
 import { place, type There } from "./targets.ts";
-import { type Command, type ExecIo, hexWords, runAt, wordOf } from "./run.ts";
+import { type Command, cutWords, type ExecIo, hexWords, runAt, wordOf } from "./run.ts";
 import { readState } from "./store.ts";
 
 // What runs at a target, by the words of its `read` (docs/specs/2027-01-01-ship-registry.md, "Deploys"): asked by the server before a deploy and after it, and once more inside a deploy's turn on a resource line, as that turn may come hours later.
@@ -25,19 +26,15 @@ export async function seenIn(root: string, dir: string, run: string, fetch = () 
 	const line = wordOf(dir, run, false);
 	return is ? { commit: is } : { said: `it names no commit${line ? `: ${line}` : ""}` };
 }
-/**
- * The stable cuts of a version in what its deploy or its undo printed: the commits on top of `head` that it names, and none that holds a version of `later`. It may print ids by the thousand, so all of them are one question to git.
- */
-export async function cutsIn(root: string, dir: string, run: string, head: string, later: readonly string[], fetch = () => fetchTags(root)): Promise<string[]> {
-	const words = hexWords(dir, run).filter((w) => !head.startsWith(w)).slice(-100_000), newer = new Set(later), cuts: string[] = [];
-	if (!words.length) return [];
-	await fetch();
-	for (const row of (await git(root, ["rev-list", "--ignore-missing", "--ancestry-path", "--topo-order", "--reverse", "--parents", "--stdin", `^${head}`], { input: words.map((w) => `${w}^{commit}\n`).join("") })).split("\n")) {
-		const [commit = "", ...on] = row.split(" ");
-		if (on.some((c) => newer.has(c))) newer.add(commit);
-		if (!newer.has(commit) && words.some((w) => commit.startsWith(w))) cuts.push(commit);
+/** The stable cuts of the version `head` that its deploy or its undo named after `ship-cut:`: commits on top of it that hold no newer version. A partial clone is not to ask its remote for an id git does not know. */
+export async function cutsIn(root: string, dir: string, run: string, head: string, versions: readonly Version[], fetch = () => fetchTags(root)): Promise<string[]> {
+	const words = cutWords(dir, run).slice(-50), cuts = new Set<string>();
+	if (words.length) await fetch();
+	for (const w of words) {
+		const sha = await shaOf(root, w, { GIT_NO_LAZY_FETCH: "1" });
+		if (sha?.startsWith(w) && sha !== head && (await newestIn(root, versions, sha))?.commit === head) cuts.add(sha);
 	}
-	return cuts;
+	return [...cuts];
 }
 
 /** `cli.mjs ship look --id <registry>/<run>`, inside the turn of a deploy or an undo, right before its command. It lets a deploy begin only while the target still says what it said when the deploy was decided, and his pause does not stand; else 75, and nothing ran. A newer version merged meanwhile takes the next turn: on a busy line none would begin otherwise. */

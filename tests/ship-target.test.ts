@@ -362,7 +362,7 @@ test("an alone version goes by itself, is not undone, and its repair ships in on
 });
 
 /** A `deploy` that makes the release commit of its version once and prints it; then it puts that there. */
-const MAKE = 'v=$(git rev-parse -q --verify "cut/$SHIP_VERSION^{commit}") || { v=$(git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"); git tag "cut/$SHIP_VERSION" "$v"; }; echo "release commit $v"', CUT = `${MAKE}; echo "$v" > "$HOME/$SHIP_TARGET"`, tag = (v: string) => git(w.root, "rev-parse", `cut/${v}`), isCut = (c: string) => c.includes("release commit");
+const MAKE = 'v=$(git rev-parse -q --verify "cut/$SHIP_VERSION^{commit}") || { v=$(git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"); git tag "cut/$SHIP_VERSION" "$v"; }; echo "ship-cut: $v"', CUT = `${MAKE}; echo "$v" > "$HOME/$SHIP_TARGET"`, tag = (v: string) => git(w.root, "rev-parse", `cut/${v}`), isCut = (c: string) => c.includes("ship-cut:");
 test("a stable cut stands for its version, and the way back finds the same one", async () => {
 	await open({ test: { deploy: CUT, read: READ } });
 	await ship();
@@ -405,13 +405,23 @@ test("a cut that only the first target's deploy named counts on the next one, al
 	assert.deepEqual([at("prod"), view("prod").now?.version, view("prod").hold], [tag("v2"), "v2", undefined]);
 });
 
-test("of all ids in a deploy's log only commits on top of its version are its cuts, and none that holds a newer one", async () => {
+/** The cuts of a version that a log with these lines names. */
+const named = (v: string, lines: string[], ...fetch: [(() => Promise<void>)?]) => { const dir = runDir(w.home, "log"); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "out.log"), lines.join("\n")); return cutsIn(w.root, w.home, "log", commitOf(v), w.state.versions, ...fetch); };
+test("only an id after `ship-cut:` is a cut, and only on top of its version", async () => {
 	await open({ test: T }); await ship(); await ship();
-	const ids = Array.from({ length: 4000 }, (_, i) => (0xa00000000000 + i * 7919).toString(16)), cut = on("v1", w.now), far = w.push({ "far.txt": "1\n" }), dir = runDir(w.home, "log");
-	const named = (v: string, later: string[], ...words: string[]) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "out.log"), [...ids, ...words, ...ids.map((x) => `${x}: pulled`)].join("\n")); return cutsIn(w.root, w.home, "log", commitOf(v), later.map(commitOf)); };
-	assert.deepEqual(await named("v1", ["v2"], commitOf("v1"), git(w.root, "rev-parse", `${commitOf("v1")}~1`), on("v2", w.now), `[release ${cut.slice(0, 9)}] 1.4.0`), [cut]);
-	assert.deepEqual(await named("v2", [], far), [far], "one that git has to fetch first");
-	assert.deepEqual(await named("v2", []), []);
+	const [cut, other, fix] = [1, 2, 3].map(() => on("v1", (w.now += SEC))) as [string, string, string], far = w.push({ "far.txt": "1\n" });
+	assert.deepEqual(await named("v1", [fix, `${fix.slice(0, 7)} login`, `   ${"b".repeat(7)}..${fix.slice(0, 7)}  main -> origin/main`, "ship-cut: ", fix, `ship-cut: HEAD ${fix}`]), [], "what other tools print");
+	assert.deepEqual(await named("v1", [`[10:02] web | \u001b[32mship-cut: ${cut.slice(0, 7)}\u001b[0m done; ship-cut:${other}`]), [cut, other]);
+	assert.deepEqual(await named("v1", [commitOf("v1"), git(w.root, "rev-parse", `${commitOf("v1")}~1`), on("v2", w.now), commitOf("v2"), "a".repeat(40)].map((x) => `ship-cut: ${x}`)), []);
+	assert.deepEqual(await named("v2", [`ship-cut: ${far}`]), [far], "one that git has to fetch first");
+});
+
+test("a partial clone does not ask its remote for a cut that git does not know", async () => {
+	await open({ test: T }); await ship();
+	const asked = join(w.dir, "asked"), pack = join(w.dir, "pack"); writeFileSync(pack, `#!/bin/sh\necho x >> "${asked}"\nexec git-upload-pack "$@"\n`); chmodSync(pack, 0o755);
+	for (const [k, v] of [["remote.origin.promisor", "true"], ["remote.origin.partialclonefilter", "blob:none"], ["remote.origin.uploadpack", pack]] as const) git(w.root, "config", k, v);
+	const cut = on("v1", w.now);
+	assert.deepEqual([await named("v1", ["a".repeat(40), cut].map((x) => `ship-cut: ${x}`), async () => {}), existsSync(asked)], [[cut], false]);
 });
 
 test("a hotfix that was not merged back holds again after go, and after the merge back it goes on", async () => {
@@ -587,7 +597,7 @@ test("a cut that its deploy does not name is held, and the message says what to 
 	w.play = (c) => (c === deployOf("test") ? (put("test", on(given(), w.now)), { code: 0 }) : "real");
 	await ship(); w.play = () => "real"; await ship();
 	assert.deepEqual([at(), view().hold?.why], [at(), { is: "by-hand", raw: at()!.slice(0, 7), on: "v2" }]);
-	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} is on top of v2, and no deploy of v2 named it. If deploy makes it, let it print the commit`), w.told[0]!.text);
+	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} is on top of v2, and sb does not know it as a release commit of v2. If deploy makes it, have deploy run this first: echo "ship-cut: $(git rev-parse HEAD)"`), w.told[0]!.text);
 });
 
 test("not now is no failure of an undo, however often its command and its read say it", async () => {

@@ -30,7 +30,7 @@ class Bar {
 	readonly #on = new Map<string, { text: string; hand: boolean; said?: true; let?: true }>();
 	readonly #at = new Map<string, { /** Since the last command or go: */ down: number; proven: boolean; /** When it last answered. */ answered: number; /** Messages before this one are about something else. */ from: number; let: boolean }>();
 	/** Every command that began; one that said "not now" is taken out again. */
-	#runs: { key: string; to: string; undo: boolean; before?: string | undefined; over?: true }[] = [];
+	#runs: { key: string; to: string; undo: boolean; before?: string | undefined; /** `before` is a fix somebody put there, and sb read it. */ fix?: boolean | undefined; over?: true }[] = [];
 	readonly #holds = new Map<string, boolean>(); readonly #commits = new Set<string>();
 	readonly world: () => ShipWorld;
 	constructor(world: () => ShipWorld) { this.world = world; }
@@ -68,12 +68,13 @@ class Bar {
 		const x = this.#of(key), on = this.#on.get(key), { now, state } = this.world(), last = this.#runs.findLast((r) => r.key === key && !r.undo), what = `${undo ? "an undo" : "a deploy"} of ${to.slice(0, 7)} on ${key}`;
 		const fault = (text: string) => { this.n ||= state.n; this.broken.push(`${what} ${text}`); };
 		if (!x.proven) fault("without a read before it");
+		if (undo && last?.fix && !this.holds(to, last.before!)) fault(`drops ${last.before!.slice(0, 12)}, which was read there before`);
 		if (on?.hand && !on.let && !x.let && !(undo && (on.text === last?.to || on.text === last?.before))) {
 			const unseen = !on.said && (x.down >= 2 || now - x.answered <= MIN);
 			if (!(this.#commit(on.text) && this.holds(to, on.text)) && !unseen) fault(`went over ${on.text.slice(0, 12)}, which ${on.said ? "was read there" : "nobody looked for"}, and no go was given for it`);
 		}
 		Object.assign(x, { down: 0, proven: false });
-		this.#runs.push({ key, to, undo, before: on?.text });
+		this.#runs.push({ key, to, undo, before: on?.text, fix: on?.hand && on.said && this.#commit(on.text) && !state.versions.some((v) => v.commit === on.text) });
 	}
 	/** It is over. `ran`: it did not say "not now". */
 	ends(key: string, ran: boolean): void {
@@ -91,16 +92,20 @@ class Bar {
  */
 const STEPS = 13, SEEDS = (process.env.SB_SHIP_SEEDS ?? "7,9,26,34,36,62,71,84").split(",").map(Number);
 type How = "good" | "red" | "half" | "silent" | "closed" | "closed after its cut" | "lost" | "lost after";
-/** What a script says of the world: how a deploy and a read end, what happens right after a command, and the target whose deploy uses a cut and does not print it. Where it says nothing, all goes well. */
+/** What a script says of the world: how a deploy and a read end, what happens right after a command, and the target whose deploy uses a cut and does not name it. Where it says nothing, all goes well. */
 interface Plan { deploy?: How; read?: "lost"; after?: ((key: string) => void) | undefined; quiet?: string }
 type Moves = Awaited<ReturnType<typeof open>>;
 async function open(seed: number, script?: { cutting: boolean }) {
 	const next = random(seed * 7919), one = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)]!, steps: string[] = [];
 	let calm = false, files = 0, words = 0, bad = "";
-	const tried = new Set<string>(), cutting = script?.cutting ?? next() < 0.4, cuts = new Map<string, string>(), bar = new Bar(() => world), plan: Plan = {};
+	const tried = new Set<string>(), others: string[] = [], cutting = script?.cutting ?? next() < 0.4, cuts = new Map<string, string>(), bar = new Bar(() => world), plan: Plan = {};
 	const there = (key: string) => bar.text(key) ?? "";
 	/** A commit on top of another, of this moment. */
-	const onTop = (of: string, what: string, cwd = world.root) => execFileSync("git", ["commit-tree", `${of}^{tree}`, "-p", of, "-m", `${what} ${files++}`], { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example", GIT_COMMITTER_DATE: new Date(world.now).toISOString() } }).trim();
+	const onTop = (of: string, what: string, cwd = world.root) => {
+		const made = execFileSync("git", ["commit-tree", `${of}^{tree}`, "-p", of, "-m", `${what} ${files++}`], { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example", GIT_COMMITTER_DATE: new Date(world.now).toISOString() } }).trim();
+		if (what !== "cut") others.push(made);
+		return made;
+	};
 	const byHand = (key: string, fix = false) => {
 		const all = known(), what = fix ? "a hotfix" : one(all.length ? ["words", "words", "a version", "a hotfix", "a hotfix"] as const : ["words"] as const), at = world.state.targets?.[key]?.tries?.commit;
 		bar.put(key, what === "words" ? one(["1.4.1-hotfix", "2.0.0-other", "abcdef1", "c".repeat(40)]) : what === "a version" ? one(all) : onTop((fix || next() < 0.6) && at ? at : one(all), "hotfix"));
@@ -113,15 +118,16 @@ async function open(seed: number, script?: { cutting: boolean }) {
 		if (is !== "lost") bar.asked(key, is.code === 0 ? is.out : undefined, is.code !== 75);
 		return is;
 	};
-	/** What a command does to its target, and how it ends: the two need not agree. Where the project makes cuts, it makes one per version, and prints it each time. */
+	/** What a command does to its target, and how it ends: the two need not agree. Where the project makes cuts, it makes one per version, and names it each time. It also prints the commits of others, as git does. */
 	const act = (key: string, to: string, run: string, gone = false): Done => {
 		if (!calm && bad === "next" && !tried.has(to)) bad = to; // the next version that goes anywhere is the bad one
 		tried.add(to);
 		const how: How = gone ? one(["lost", "lost after"]) : plan.deploy ?? (calm ? "good" : to === bad ? one(["red", "silent", "half"]) : one([...Array.from({ length: 8 }, () => "good" as const), "red", "red", "half", "half", "silent", "closed", "closed after its cut", "lost", "lost after"]));
+		if (how !== "lost") appendFileSync(join(runDir(world.home, run), "out.log"), others.slice(-5).map((c) => ` + ${"b".repeat(7)}...${c.slice(0, 7)} fix/login -> origin/fix/login  (forced update)\n${c.slice(0, 7)} login\n${c}\n`).join(""));
 		if (cutting && how !== "closed" && how !== "lost" && known().includes(to)) {
 			if (!cuts.has(to)) (cuts.set(to, onTop(to, "cut")), met("a cut"));
 			bar.cuts.set(cuts.get(to)!, to);
-			if (plan.quiet !== key) appendFileSync(join(runDir(world.home, run), "out.log"), `release commit ${cuts.get(to)}\n`);
+			if (plan.quiet !== key) appendFileSync(join(runDir(world.home, run), "out.log"), `ship-cut: ${cuts.get(to)}\n`);
 		}
 		if (["good", "half", "lost after"].includes(how)) bar.put(key, cuts.get(to) ?? to, false);
 		bar.ends(key, !how.startsWith("closed"));
@@ -321,6 +327,17 @@ const scripts: [name: string, cutting: boolean, job: (x: Moves & { few(): Promis
 		plan.quiet = "two"; await pause("two"); await ship(); await few(); await world.later(16 * 24 * HOUR); world.rotate();
 		await go("boss", ["two"]); await few(); await ship(); await few();
 		arrived("one", "two");
+	}],
+	["a deploy prints a colleague's fix, and the next version lacks it", false, async ({ world, bar, there, known, onTop, ship, pause, go, few }) => {
+		await pause("two"); await ship(); await few(); const fix = onTop(known().at(-1)!, "hotfix");
+		await go("boss", ["two"]); await few(); bar.put("one", fix); await world.later(16 * MIN); await ship(); await few();
+		assert.deepEqual([there("one"), world.state.holds.one?.why.is], [fix, "by-hand"]);
+	}],
+	["a deploy prints a colleague's fix, and the next version holds it and fails", false, async ({ world, bar, plan, there, known, onTop, ship, pause, go, few }) => {
+		await pause("two"); await ship(); await few(); const fix = onTop(known().at(-1)!, "hotfix"); git(world.root, "push", "-q", "origin", `${fix}:refs/heads/main`);
+		await go("boss", ["two"]); await few(); bar.put("one", fix); await world.later(16 * MIN);
+		plan.deploy = "half"; plan.after = () => { delete plan.deploy; delete plan.after; }; await ship(); await few();
+		assert.deepEqual([there("one"), world.events.findLast((e) => e.ev === "failed")?.undone], [fix, fix]);
 	}],
 ];
 for (const [name, cutting, job] of scripts) test(`the targets' invariants hold where ${name}`, async () => {

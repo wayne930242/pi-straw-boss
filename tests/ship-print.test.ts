@@ -38,10 +38,10 @@ for (const [lang, n] of LANGS) test(`every reason and every step of a join is sa
 	for (const is of keys(STEP_WORDS) as LaneStep[]) has(printShip(view({ lane: { state: "joining", join: { version: "v1", since: AT, round: 1, entries: [], steps: [{ is, state: "doing" }], agents: [] } } }), lang), STEP_WORDS[is], n, is);
 });
 
-test("a commit on top of a version that no deploy of it named is said whole, in both languages", () => {
+test("a commit on top of a version that is no known cut of it is said whole, with the line to print, in both languages", () => {
 	const at = (lang: "zh" | "en") => printShip(view({ targets: [target("test", { hold: { ...stop("by-hand"), why: { is: "by-hand", raw: "abc1234", on: "v2" } } })] }), lang);
-	assert.match(at("zh"), /有人直接換了那裡的版本：abc1234 做在 v2 上面，但 v2 的 deploy 沒有印出過它。如果是 deploy 自己做的，請讓它印出這個 commit$/m);
-	assert.match(at("en"), /Somebody changed the version there by hand: abc1234 is on top of v2, and no deploy of v2 named it\. If deploy makes it, let it print the commit$/m);
+	assert.match(at("zh"), /有人直接換了那裡的版本：abc1234 做在 v2 上面，但 sb 不認得它是 v2 的發行 commit。如果是 deploy 做的，請讓 deploy 先執行：echo "ship-cut: \$\(git rev-parse HEAD\)"$/m);
+	assert.match(at("en"), /Somebody changed the version there by hand: abc1234 is on top of v2, and sb does not know it as a release commit of v2\. If deploy makes it, have deploy run this first: echo "ship-cut: \$\(git rev-parse HEAD\)"$/m);
 });
 
 // ---- each field of the contract

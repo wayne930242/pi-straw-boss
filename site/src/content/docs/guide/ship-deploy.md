@@ -103,20 +103,29 @@ Before each deploy, sb checks that the version it picked contains what runs ther
 
 ### Release commits
 
-A `deploy` may make a release commit on top of the version, or use one that CI made. It then prints that commit's id, every time and before it puts the commit there:
+A `deploy` may make a release commit on top of the version, or use one that CI made. It then names that commit after `ship-cut:`, every time and before it puts the commit there:
 
 ```sh
-git rev-parse "v1.4.0^{commit}"
+echo "ship-cut: $(git rev-parse HEAD)"
+```
+
+For one that CI made and tagged, name the tag's commit instead:
+
+```sh
+echo "ship-cut: $(git rev-parse "v1.4.0^{commit}")"
 ```
 
 That is how sb knows the commit as the version's own, on every target, even if this run then fails or says "not now".
-Make it once per version and reuse it.
-If a build makes it, `deploy` waits for the build, or exits with 75 until it can print the id.
+The id has 7 to 40 digits and stands on the same line; text before `ship-cut:` does no harm. Name several commits with one `ship-cut:` each.
+Every other id in the output means nothing to sb, so `git fetch`, `git log` and the like may print what they want.
+Make the commit once per version and reuse it.
+If a build makes it, `deploy` waits for the build, or exits with 75 until it can name the commit.
 
 Any other commit on top of a version is somebody's change, whenever it was made. sb holds the target and names the version the commit is on top of.
-If that is a release commit which `deploy` did not print, let `deploy` print it from now on, merge this one back into the base and ship it.
+If that is a release commit which `deploy` did not name, add the line, merge this commit back into the base and ship it.
+If `deploy` did name it, git did not know the commit yet when that run ended, for example because the remote did not answer. Merge it back and ship it as well.
 
-Print no other ids of commits on top of the version, as `git ls-remote` does: sb would take a colleague's fix for the release commit, and the next version would go over it.
+Name only the release commit this way. sb takes your word for it, and the next version goes over that commit.
 
 ## When a deploy fails
 

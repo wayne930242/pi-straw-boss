@@ -13,22 +13,26 @@ export class GitError extends Error {
 	constructor(what: string, code: number | undefined, said: string) { super(`git ${what}: ${said.slice(0, 300) || `exit ${code ?? "?"}`}`); this.code = code; this.said = said; }
 }
 /** What git answers, its last line's end cut. The server's own GIT_* do not reach it, it asks nobody, and husky's hooks stay out: sb has run the gate. Other hooks run, as LFS needs its own at a push. */
-export function git(cwd: string, args: string[], o: { ms?: number; env?: NodeJS.ProcessEnv; /** What it reads from its stdin. */ input?: string } = {}): Promise<string> {
+export function git(cwd: string, args: string[], o: { ms?: number; env?: NodeJS.ProcessEnv } = {}): Promise<string> {
 	const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", HUSKY: "0", LC_ALL: "C", ...o.env };
 	return new Promise((yes, no) => {
-		const child = execFileExe("git", args, { cwd, env, deadline: o.ms ?? GIT_MS, maxBuffer: 64 << 20, encoding: "utf8" }, (error, stdout, stderr) => {
+		execFileExe("git", args, { cwd, env, deadline: o.ms ?? GIT_MS, maxBuffer: 64 << 20, encoding: "utf8" }, (error, stdout, stderr) => {
 			if (error) no(new GitError(args[0] === "-c" ? args[2]! : args[0]!, typeof error.code === "number" ? error.code : undefined, (stderr || stdout || error.message).toString().trim()));
 			else yes(stdout.toString().replace(/\n$/, ""));
 		});
-		if (o.input !== undefined) child?.stdin?.on("error", () => { /* git ended first, and says so */ }).end(o.input);
 	});
 }
 /** Whether a question git answers with 0 or 1 is a yes. Any other end is an error. */
 export const asks = (cwd: string, args: string[]): Promise<boolean> => git(cwd, args).then(() => true, (error: GitError) => { if (error.code === 1) return false; throw error; });
 const maybe = (p: Promise<string>): Promise<string | undefined> => p.then((x) => x || undefined, () => undefined);
-export const shaOf = (cwd: string, ref: string): Promise<string | undefined> => maybe(git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]));
+export const shaOf = (cwd: string, ref: string, env: NodeJS.ProcessEnv = {}): Promise<string | undefined> => maybe(git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { env }));
 export const treeOf = (cwd: string, commit: string): Promise<string> => git(cwd, ["rev-parse", "--verify", `${commit}^{tree}`]);
 export const contains = (cwd: string, tip: string, commit: string): Promise<boolean> => asks(cwd, ["merge-base", "--is-ancestor", commit, tip]);
+/** The newest of `versions` that a commit holds. */
+export async function newestIn<V extends { commit: string }>(cwd: string, versions: readonly V[], commit: string): Promise<V | undefined> {
+	for (const v of versions.toReversed()) if (await contains(cwd, commit, v.commit)) return v;
+	return undefined;
+}
 /** A file as a commit has it; undefined where it has none. */
 export const fileAt = (cwd: string, commit: string, path: string): Promise<string | undefined> => git(cwd, ["cat-file", "blob", `${commit}:${path}`]).then((x) => x, (error: GitError) => { if (error.code === 128) return undefined; throw error; });
 

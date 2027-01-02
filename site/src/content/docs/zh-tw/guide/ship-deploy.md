@@ -103,20 +103,29 @@ version=$(curl -fsS "https://test.example/version") && git rev-list -n 1 "v$vers
 
 ### 發行 commit
 
-`deploy` 可以在版本上面另外做一個發行 commit，也可以用 CI 做好的。這時每次都要先印出它的識別碼，再把它放上去：
+`deploy` 可以在版本上面另外做一個發行 commit，也可以用 CI 做好的。這時每次都要先用 `ship-cut:` 說出是哪一個，再把它放上去：
 
 ```sh
-git rev-parse "v1.4.0^{commit}"
+echo "ship-cut: $(git rev-parse HEAD)"
+```
+
+如果是 CI 做好並加上標籤的，就改成標籤的 commit：
+
+```sh
+echo "ship-cut: $(git rev-parse "v1.4.0^{commit}")"
 ```
 
 sb 靠這一行認出它代表那一版，在每個目標都算數；就算這次部署後來失敗，或以 75 表示現在不行，也一樣。
+識別碼是 7 到 40 位，要和 `ship-cut:` 寫在同一行，前面有別的字沒關係。有好幾個 commit 時，每一個都要各寫一次 `ship-cut:`。
+輸出裡的其他識別碼，sb 一概不看，所以 `git fetch`、`git log` 這類指令印出什麼都沒關係。
 同一版只做一次，下次沿用。
-如果發行 commit 由建置產生，`deploy` 要等建置完成，或在印得出識別碼之前都以 75 結束。
+如果發行 commit 由建置產生，`deploy` 要等建置完成，或在說得出是哪一個之前都以 75 結束。
 
 版本上面的其他 commit，不管什麼時候做的，都算是有人另外改的。sb 會暫停目標，並寫出它做在哪一版上面。
-如果那其實是 `deploy` 沒印出來的發行 commit，就讓 `deploy` 以後都印出來，再把這一個合併回主線、用 ship 交。
+如果那其實是 `deploy` 沒有說出來的發行 commit，就加上這一行，再把這一個合併回主線、用 ship 交。
+如果 `deploy` 已經說了，那就是那次執行結束時 git 還不認得它，例如遠端剛好沒有回應。一樣把它合併回主線、用 ship 交。
 
-不要印出那一版上面其他 commit 的識別碼，例如直接執行 `git ls-remote`。sb 會把同事的修正當成發行 commit，下一版就會蓋過去。
+只有發行 commit 才能這樣寫。sb 會照單全收，下一版就會蓋過那個 commit。
 
 ## 部署失敗時
 
