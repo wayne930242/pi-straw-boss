@@ -458,6 +458,19 @@ test("a need on a commit that was squashed by hand is met by its entry, also whi
 	assert.doesNotMatch(said(await w.call({ cwd: c.dir, session: "main-2", needs: [`@${a.head.slice(0, 9)}`] })), /waits for #/);
 });
 
+test("a need by commit on an entry that a repair took the place of is that repair, and one on his own older head is left out", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	const a = w.branch(...A), c = w.branch(...C), needs = [`@${a.head.slice(0, 9)}`];
+	assert.ok((await w.call({ cwd: a.dir })).ok);
+	commit(a.dir, { "n.txt": "1\n" });
+	for (const n of ["new", "again"]) { const r = await w.call({ cwd: a.dir, needs }); assert.ok(r.ok, `${n}: ${said(r)}`); assert.deepEqual(entry(1).needs, []); }
+	git(a.dir, "reset", "-q", "--hard", "origin/main");
+	commit(a.dir, { "a.txt": "three\n" });
+	assert.ok((await w.call({ cwd: a.dir })).ok);
+	assert.match(said(await w.call({ cwd: c.dir, session: "main-2", needs })), /it waits for #1/, "no entry on the list has that commit any more");
+});
+
 test("somebody else's entry on a branch of the same name is no older head of it: a need on its commit is that entry", async () => {
 	await open();
 	await w.call({ do: "hold", role: "boss" });
