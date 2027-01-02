@@ -119,7 +119,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `ev` | Fields | Written when |
 |---|---|---|
 | `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?, of?, lines?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
-| `set` | `entry` and the fields changed | ready again on the same head, with a field; or `needs`, where an entry came that brings a commit this one waits for. In one repository that is one write with the `ready`; in another it follows, and the same call again makes up for one that a crash left out |
+| `set` | `entry` and the fields changed | ready again on the same head, with a field |
 | `lacks` | `entry, need, name, why?` | what this entry needs got off; its owner is told, once for each |
 | `gone` | `entry`, `other` | the owner withdrew it, or with `other` the lead, the tower or the boss did, and the owner is told. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
 | `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
@@ -221,7 +221,7 @@ The four fields only the agent can know:
 |---|---|
 | `undo` | one line, when going back to the version before is not enough |
 | `alone` | nothing undoes this; it gets a version of its own. `false` corrects sb's proposal and needs `undo` |
-| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag. A commit, in 7 to 40 digits, is the entry that brings it, as its head or in its history, unless the base holds it. Where that entry is shipped later, sb writes it into the need then (`set`). So it is followed to its repair, its return is told, and a circle is refused at whichever of the two comes second |
+| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag. A commit, in 7 to 40 digits, is looked up once, at the call: one that the base holds is met; else it is the entry on the list that brings it, as its head or in its history; one that the shipped head itself brings is left out; any other is refused. So each need is an entry, which is followed to its repair and whose return is told, or a tag, which may still come, or is met already |
 | `urgent` | the reason, in one line |
 
 `note` is one line for the list and the plan.
@@ -287,6 +287,7 @@ Refusals. Each names one thing to do:
 | strict, no review | `Strict: it changes migrations/0042.sql. It needs a review of 3f2a91c by another session. Start a reviewer on it, then call ship again.` |
 | several checkouts fit | `Two branches fit: fix/a, fix/b. Call ship with branch.` |
 | circle in `needs` | `#12 needs web, and web #4 needs this. Let one side accept both forms, ship it first, and drop its needs.` |
+| a commit in `needs` that nobody brings | `No entry of web brings 3f2a91c, and its base does not hold it. Ship that first, then name it.` |
 | `alone: false` without `undo` | `The diff drops column x. Say in undo how that comes back, or leave alone as it is.` |
 | the project uses trains | `This project is on merge trains. Send the slip as before.` From slice 8 on, when that works: `The boss changes it with /boss ship on.` |
 | no server | `The sb server does not answer. Call ship again in a minute: the same head is registered once.` A late answer proves nothing, so sb does not say that nothing was registered |
