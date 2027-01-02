@@ -304,7 +304,7 @@ test("a review that turns bad after ship sends the entry back before it is merge
 	assert.deepEqual([entry(1).state, entry(1).why?.is, w.tip(), w.state.versions.length], ["back", "read", from, 0]);
 });
 
-test("a bad review while merge runs neither ends it nor loses what it merged", async () => {
+test("a bad review while merge runs neither ends it nor loses what it merged, and the base is read by itself after it", async () => {
 	await open({ ship: { gate: "test", merge: BOT }, play: plays({ [BOT]: "held" }) });
 	const { dir } = await w.entry("fix/a", { "a.txt": "two\n" });
 	await w.settle();
@@ -314,7 +314,7 @@ test("a bad review while merge runs neither ends it nor loses what it merged", a
 	assert.deepEqual(w.running, [BOT]);
 	w.release(BOT, { code: 1 });
 	await w.settle();
-	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds], ["merged", w.tip(), undefined, {}]);
+	assert.deepEqual([entry(1).state, at(0).commit, at(0).unchecked, w.state.holds, w.state.join?.entries, w.kinds().endsWith("join round run:read run:gate end:ok")], ["merged", w.tip(), true, {}, [], true], w.kinds());
 });
 
 test("two submodule pointers that move side by side are joined", async () => {

@@ -17,7 +17,7 @@ export interface Entry extends Omit<Bodies["ready"], "entry"> {
 	why?: Why; run?: string; version?: string;
 	/** Merged, and named as the one at fault since: the run that said so. */
 	blamed?: string;
-	/** Named so once, and the base passed with it since: when. Its todo goes again by that time, as it opened in between. */
+	/** Named so once, and the base passed with it since: when. Its todo goes again and is settled by that time, as it opened in between. */
 	cleared?: number;
 	/** The ones it needs that got off, each with the event by which its owner is told. */
 	lacks?: { n: number; need: string; name: string; why?: Why }[];

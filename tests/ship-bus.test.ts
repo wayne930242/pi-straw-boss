@@ -363,7 +363,7 @@ async function api(): Promise<string> {
 	for (const [k, v] of [["user.name", "Ann"], ["user.email", "ann@acme.example"]]) git(dir, "config", k!, v!);
 	git(w.dir, "clone", "-q", "--bare", dir, origin);
 	git(dir, "remote", "set-url", "origin", origin);
-	assert.ok((await w.call({ do: "on", role: "boss", cwd: dir })).ok);
+	for (const verb of ["on", "hold"]) assert.ok((await w.call({ do: verb, role: "boss", cwd: dir })).ok);
 	git(dir, "checkout", "-q", "-b", "feat/field");
 	commit(dir, { "a.txt": "field\n" });
 	return dir;
