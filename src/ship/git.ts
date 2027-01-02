@@ -13,13 +13,14 @@ export class GitError extends Error {
 	constructor(what: string, code: number | undefined, said: string) { super(`git ${what}: ${said.slice(0, 300) || `exit ${code ?? "?"}`}`); this.code = code; this.said = said; }
 }
 /** What git answers, its last line's end cut. The server's own GIT_* do not reach it, it asks nobody, and husky's hooks stay out: sb has run the gate. Other hooks run, as LFS needs its own at a push. */
-export function git(cwd: string, args: string[], o: { ms?: number; env?: NodeJS.ProcessEnv } = {}): Promise<string> {
+export function git(cwd: string, args: string[], o: { ms?: number; env?: NodeJS.ProcessEnv; /** What it reads from its stdin. */ input?: string } = {}): Promise<string> {
 	const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_"))), GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", HUSKY: "0", LC_ALL: "C", ...o.env };
 	return new Promise((yes, no) => {
-		execFileExe("git", args, { cwd, env, deadline: o.ms ?? GIT_MS, maxBuffer: 64 << 20, encoding: "utf8" }, (error, stdout, stderr) => {
+		const child = execFileExe("git", args, { cwd, env, deadline: o.ms ?? GIT_MS, maxBuffer: 64 << 20, encoding: "utf8" }, (error, stdout, stderr) => {
 			if (error) no(new GitError(args[0] === "-c" ? args[2]! : args[0]!, typeof error.code === "number" ? error.code : undefined, (stderr || stdout || error.message).toString().trim()));
 			else yes(stdout.toString().replace(/\n$/, ""));
 		});
+		if (o.input !== undefined) child?.stdin?.on("error", () => { /* git ended first, and says so */ }).end(o.input);
 	});
 }
 /** Whether a question git answers with 0 or 1 is a yes. Any other end is an error. */

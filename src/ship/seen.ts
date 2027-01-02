@@ -19,11 +19,25 @@ export const fetchTags = async (root: string): Promise<void> => { if (await remo
  * The first word of 7 to 40 hex digits that names a commit. A whole id ends the search even if git does not know it: a later id may only name what the running commit was built on.
  */
 export async function seenIn(root: string, dir: string, run: string, fetch = () => fetchTags(root)): Promise<There> {
-	const words = hexWords(dir, run), find = async () => { for (const w of words) { const sha = await shaOf(root, w); if (sha?.startsWith(w)) return sha; if (w.length === 40) break; } return undefined; };
+	const words = hexWords(dir, run).slice(0, 50), find = async () => { for (const w of words) { const sha = await shaOf(root, w); if (sha?.startsWith(w)) return sha; if (w.length === 40) break; } return undefined; };
 	let is = await find();
 	if (words.length && !is) (await fetch(), is = await find());
 	const line = wordOf(dir, run, false);
 	return is ? { commit: is } : { said: `it names no commit${line ? `: ${line}` : ""}` };
+}
+/**
+ * The stable cuts of a version in what its deploy or its undo printed: the commits on top of `head` that it names, and none that holds a version of `later`. It may print ids by the thousand, so all of them are one question to git.
+ */
+export async function cutsIn(root: string, dir: string, run: string, head: string, later: readonly string[], fetch = () => fetchTags(root)): Promise<string[]> {
+	const words = hexWords(dir, run).filter((w) => !head.startsWith(w)).slice(-100_000), newer = new Set(later), cuts: string[] = [];
+	if (!words.length) return [];
+	await fetch();
+	for (const row of (await git(root, ["rev-list", "--ignore-missing", "--ancestry-path", "--topo-order", "--reverse", "--parents", "--stdin", `^${head}`], { input: words.map((w) => `${w}^{commit}\n`).join("") })).split("\n")) {
+		const [commit = "", ...on] = row.split(" ");
+		if (on.some((c) => newer.has(c))) newer.add(commit);
+		if (!newer.has(commit) && words.some((w) => commit.startsWith(w))) cuts.push(commit);
+	}
+	return cuts;
 }
 
 /** `cli.mjs ship look --id <registry>/<run>`, inside the turn of a deploy or an undo, right before its command. It lets a deploy begin only while the target still says what it said when the deploy was decided, and his pause does not stand; else 75, and nothing ran. A newer version merged meanwhile takes the next turn: on a busy line none would begin otherwise. */

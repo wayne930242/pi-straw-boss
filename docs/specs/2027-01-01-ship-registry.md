@@ -96,7 +96,7 @@ A **first target** below is one with neither `after` nor `ask`. A key with sever
 - **A gate on a shared machine** takes its turn inside the command: `node "$SHIP_CLI" turn run --line box --what gate --est 20-40m -- scripts/gate`.
   Time in a line of sb does not count against the limits: sb finds the waiting entry by its process.
 - **`read`** exits 0 only when the target is healthy, and prints the running commit: the first word of 7 to 40 hex digits that names a commit, after a fetch. A whole id of 40 digits ends the search. If git does not know it after a fetch, it counts as words, not as a commit. Exit 0 without a commit is no failed `read`: something runs there, and git does not know what, so the target is held ([Deploys](#deploys)). A target that knows only its version prints the commit of its tag: `git rev-list -n 1 "v$version"`.
-- **A stable cut** for customers belongs in the `deploy` of the first target after the test target. It may live on another branch, as long as it contains the version; its back-merge is an ordinary `ship`, or no move at all when it brings only [release files](#one-join). It cuts and builds once per version and takes the finished one the next time. Targets deploy side by side, so it holds a lock of its own while it cuts. The target reports the cut's commit, which contains the version, so D6 holds.
+- **A stable cut** for customers belongs in the `deploy` of the first target after the test target. It may live on another branch, as long as it contains the version; its back-merge is an ordinary `ship`, or no move at all when it brings only [release files](#one-join). It cuts and builds once per version and takes the finished one the next time; each time it prints the cut's commit before it puts that there, as sb knows its own cuts by that alone. Targets deploy side by side, so it holds a lock of its own while it cuts. The target reports the cut's commit, which contains the version, so D6 holds.
 - **A hotfix from the last tag** stays the project's own script; its back-merge is an ordinary `ship`.
 - **Limits** are constants and count awake time (`src/server/awake.ts`): a gate step 3 hours, a deploy 1 hour, read-back 10 minutes, asked every 20 seconds.
 
@@ -125,7 +125,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
 | `left` | `join, why` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again |
 | `run` | `run, kind, of, head, step, on?` | something starts; its process stands in `runs/<id>/proc.json`. `step`: the command. `on: base`: a gate step that is tried on the base first. `kind`: `guard, gate, merge, read, joiner, deploy, readback, undo, deployer` |
-| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?, commit?, said?, began?, ended?` | it ended. `commit`: what a read named, even when it cannot count as live. `said`: its words, where they name no known commit. A deploy or an undo that did not begin has both from the read in its turn. `began`: when the command of a deploy began that waited for its turn. `ended`, of every deploy: when its wrapper saw it end; of one that broke off, the last write of its `out.log`, and without a log its start. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
+| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?, commit?, said?, cuts[]?` | it ended. `commit`: what a read named, even when it cannot count as live. `said`: its words, where they name no known commit. A deploy or an undo that did not begin has both from the read in its turn. `cuts`: the commits on top of its version that the output of a deploy or an undo named, however it ended. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
 | `verdict` | `run?, head, ok, findings[] {entry?, level, text}` | the reader's one call; without `run`, a reviewer child's about a commit |
 | `back` | `entry, why, run?` | an entry gets off. `why.is`: `guard, conflict, red, read, behind, settings` |
 | `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join). With the name of a version that is there already, it adds entries which that one carried |
@@ -181,7 +181,7 @@ A plan covers all repositories of its home. Its events are in `<state>/ship/_pla
 
 ### Invariants
 
-Each is a test. A random run of calls, crashes and results checks them all. For the targets a judge beside it knows the world alone: what stands there and who put it there, what sb told, and each `go`. After every command, what it went over was sb's own, was held by the new version, or was told and then let go.
+Each is a test. A random run of calls, crashes and results checks them all. For the targets a judge beside it knows the world alone: what stands there and who put it there, what sb told, and each `go`. After every command, what it went over was sb's own, was held by the new version, or was told and then let go. And a hold that speaks of a change by hand names a commit that somebody did put there. What luck does not reach has a script of its own under the same judge.
 
 1. A repository has at most one unfinished join, and a target at most one unfinished deploy or undo.
 2. An entry is in at most one unfinished join.
@@ -366,9 +366,11 @@ After each merge, and every 15 minutes, sb looks at each target without `ask`. I
 **What is there** is one field of the target: what it last answered since the last command that ran there, a commit or words (`Place.there`). A read that fails does not change it. A command that ran ends it; one that said 75 or never began does not. Only a new answer takes its place. Everything that asks what would be overwritten, what to go back to, what sb holds for and what the list and the messages say goes by it.
 Between a command and the first answer after it, a version must still contain the commit that was known before, since the command may have changed nothing.
 
-**What runs there** is the commit `read` names. A stable cut can stand for the version sb sent only if that version is the newest one in it and it was made while that version was deployed: from the start of its first deploy on any target, one that ended in 75 or `stopped` not counted and the wait for a turn neither, to the end of the command on this target, also when the deploy broke off or failed. Git's dates are whole seconds, so they are compared as such.
-One function (`cutOf`) says so for the record, both directions and the message.
-A commit made before or after that stands for itself, even if it contains the whole version. The message then names the times and this rule.
+**What runs there** is the commit `read` names. A commit on top of a version is sb's own stable cut, and stands for that version, if a `deploy` of it has named it: on any target, going out or back, and however that run ended, also with 75, with a failure or broken off.
+Nothing else makes it one, and no date does: two deploys of a version may lie hours apart, and a fix may be made while one runs.
+When such a run ends, sb asks git once about all ids in its log, after a fetch, and keeps those on top of the version that hold no newer one (`cutsIn`). They stay with the target (`Place.cuts`), so they outlive the run's log and a rotation of the record.
+One function (`versionAt`) says what a commit stands for, for the record, both directions and the way back. Any other commit on top of a version is somebody's change: the hold names the version, says that no deploy of it named the commit, and asks `deploy` to print it if it made it.
+A commit that a `deploy` prints without having made it counts too, so a fix on top of that version whose id stands in the log can be gone over untold. The guide asks for a `deploy` that prints no other commits.
 
 **Next.** A version can be taken when it is not `unchecked`, contains what runs there, is live on the target's `after`, has not failed there, and was not merged before a failure there.
 Check each candidate separately: after a reset of the base, even the newest version may lack an earlier one.
@@ -407,7 +409,7 @@ A stop goes with its target when `ship.json` no longer names that, and so does a
    If it names neither the failed commit nor what ran before, sb holds the target (`by-hand`) and tells the lead or the tower instead.
    Otherwise sb runs `deploy` with the commit that was known there before the failed one, then `read` until it names that very commit.
    A stable cut is asked for by its version.
-   If that one had failed itself, sb goes back to the last good version instead.
+   If that one had failed there itself, as its commit or as its cut, sb goes back to the last good version instead, also where the target has not answered since.
    With no `read` command, nothing good to go back to or an `alone` version crossed, sb holds the target.
    Where `read` names no known commit, sb holds it too, and the undo stays pending: `go` takes it up again.
    "Not now" from the command or from `read` is no failure of an undo, however often. A turn that was killed in the line is tried again and told to nobody.
@@ -419,7 +421,7 @@ A stop goes with its target when `ship.json` no longer names that, and so does a
 A held target goes on with `go`, or by itself at the time given with the hold.
 An explicit `go` asks for a fresh read.
 Only a `go` that lifts sb's own hold for words lets the next deploy or undo go over them, even if they change: that hold told what is there. The end of a pause, a `go` with nothing held and one on another hold do not; sb then holds for the words, and a second `go` is needed.
-The permission ends with the command that ran, with a read that names a known commit, and with a pause. A command that said 75 leaves it: nothing ran. sb holds a deploy for words only when a version could go now, not while that waits for another target. If a read names a commit that no candidate contains, sb holds the target again.
+The permission ends with the command that ran, with a read that names a known commit, and with a pause. His pause also ends what sb told before it: he may put something else there meanwhile. So the `go` after the one that ends his pause has sb read and tell again, and only the next one lets a command go over it. A command that said 75 leaves it: nothing ran. sb holds a deploy for words only when a version could go now, not while that waits for another target. If a read names a commit that no candidate contains, sb holds the target again.
 Unless an undo is pending, `go` tries the newest eligible version, even one that failed there.
 On a target with `ask` it only lifts the hold; the version waits for the next plan.
 

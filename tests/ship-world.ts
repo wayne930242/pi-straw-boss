@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { projectOf } from "../src/lead.ts";
 import type { ShipEvent } from "../src/ship/events.ts";
 import type { State } from "../src/ship/fold.ts";
-import { foldAll } from "../src/ship/fold.ts";
+import { EMPTY, foldAll, trim } from "../src/ship/fold.ts";
 import { createShip, type Ship, type ShipDeps, type ShipReply, type TodoFacts } from "../src/ship/ops.ts";
 import { createRunner, type Runner } from "../src/ship/run.ts";
 import { runDir } from "../src/ship/store.ts";
@@ -57,6 +57,9 @@ export class ShipWorld {
 	killAt: ((e: ShipEvent) => boolean) | undefined;
 	readonly log: string[] = [];
 	ship: Ship;
+	/** What the record held before it was rotated: the state, and the lines. */
+	#base = EMPTY;
+	#old: ShipEvent[] = [];
 	#held = new Map<string, { command: string; cwd: string; env: NodeJS.ProcessEnv }>();
 
 	constructor(o: WorldOptions = {}) {
@@ -126,8 +129,8 @@ export class ShipWorld {
 
 	/** The registry's folder, once there is one. */
 	get home(): string { const at = join(this.stateDir, "ship"), name = execFileSync("ls", [at], { encoding: "utf8" }).split("\n").find((n) => /-[0-9a-f]{8}$/.test(n))!; return join(at, name); }
-	get events(): ShipEvent[] { try { return readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent); } catch { return []; } }
-	get state(): State { return foldAll(this.events); }
+	get events(): ShipEvent[] { try { return [...this.#old, ...readFileSync(join(this.home, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ShipEvent)]; } catch { return []; } }
+	get state(): State { return foldAll(this.events, this.#base); }
 	kinds(): string { return this.events.map((e) => (e.ev === "end" ? `end:${e.result}` : e.ev === "run" ? `run:${e.kind}${e.on ? `@${e.on}` : ""}` : e.ev === "left" ? `left:${e.why}` : e.ev === "back" || e.ev === "hold" ? `${e.ev}:${e.why.is}` : e.ev)).join(" "); }
 	tip(): string { return this.remote ? git(this.origin, "rev-parse", "main") : git(this.root, "rev-parse", "main"); }
 
@@ -169,5 +172,11 @@ export class ShipWorld {
 	async later(ms: number): Promise<void> { this.now += ms; await this.settle(); }
 	/** A new server in the place of the one that is gone. */
 	restart(): void { this.ship.close(); this.ship = this.#open(); }
+	/** The record grew past its size (store.ts): the lines go, and the state stays as `trim` leaves it. */
+	rotate(): void {
+		this.ship.close(); this.#base = trim(this.state, this.now); this.#old = this.events;
+		writeFileSync(join(this.home, "base.json"), JSON.stringify(this.#base)); writeFileSync(join(this.home, "events.jsonl"), "");
+		this.ship = this.#open();
+	}
 	close(): void { this.ship.close(); rmSync(this.dir, { recursive: true, force: true, maxRetries: 5 }); }
 }

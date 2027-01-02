@@ -1,21 +1,21 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Why } from "../contracts/ship.ts";
 import { lineNames } from "../lines.ts";
 import { recordRelease, releaseRecorded } from "../pool/releases.ts";
-import { cutOf, decide, proof } from "./decision.ts";
+import { decide, proof } from "./decision.ts";
 import type { Body, Result } from "./events.ts";
 import { openTabs, type Run, type State, type Version } from "./fold.ts";
 import { baseRef, checkoutAt, contains, git, remoteOf, shaOf, umbrellaAt } from "./git.ts";
 import { AGAIN_MS, FAILING_MS, refusal, soft } from "./lane.ts";
 import type { Part, PartDeps } from "./parts.ts";
 import { type Command, commandEnv, type Exit, wordOf } from "./run.ts";
-import { BEGUN, fetchTags, READ_MS, seenIn } from "./seen.ts";
+import { BEGUN, cutsIn, fetchTags, READ_MS, seenIn } from "./seen.ts";
 import { settingsAt } from "./settings.ts";
 import { runDir } from "./store.ts";
 import { type Ask, askFor, cameOf } from "./tabs.ts";
-import { ahead, BACK_MS, type Failure, isFirst, isLive, place, type Place, rank, targetRuns, targetsOf, type Try, undoFrom, yesFor } from "./targets.ts";
+import { ahead, BACK_MS, type Failure, isFirst, isLive, place, type Place, rank, targetRuns, targetsOf, type Try, undoFrom, versionAt, yesFor } from "./targets.ts";
 import { whyLine } from "./words.ts";
 
 // Deploys (docs/specs/2027-01-01-ship-registry.md, "Deploys"): a merged version is taken to each target, read back there, and undone where it failed. As in the lane, each step is worked out from the events and from what the processes say
@@ -71,19 +71,16 @@ export function createDeploys(d: PartDeps): Part {
 	}
 	/** Whether it takes a turn on a line and its command has not begun. Then it changed nothing there, whatever its end says. */
 	const queued = (r: Run): boolean => { const at = runDir(store.dir, r.run); try { return !existsSync(join(at, BEGUN)) && (JSON.parse(readFileSync(join(at, "command.json"), "utf8")) as Command).turn !== undefined; } catch { return false; } };
-	/** When a deploy ended: as its wrapper saw it. Of one that broke off the last sign is its log, else its start; a computer that was down may hear of it hours later. */
-	const endOf = (r: Run, exit: Exit | undefined): number => { if (exit) return exit.at; try { return statSync(join(runDir(store.dir, r.run), "out.log")).mtimeMs; } catch { return r.at; } };
-	/** When the command of a deploy began that waited for its turn. */
-	const begunOf = (r: Run): number | undefined => { try { return Math.max(r.at, Math.floor(statSync(join(runDir(store.dir, r.run), BEGUN)).mtimeMs)); } catch { return undefined; } };
 	async function finish(key: string, r: Run, exit: Exit | undefined): Promise<void> {
 		const reads = r.kind === "readback", waited = queued(r), own = `${r.run}/look`, old = () => r.n < (place(st(), key).resumed ?? 0);
 		let result: Result = waited ? (exit && !exit.stopped ? "notnow" : "stopped") : !exit || exit.stopped || (exit.code === null && !exit.late) ? "lost" : exit.late ? "red" : exit.code === 0 ? "ok" : exit.code === 75 ? "notnow" : "red", line = exit && wordOf(store.dir, r.run, result === "red" && !exit.late);
 		// A command that did not begin may have read in its turn why: what it read there counts like any read.
 		const seen = reads ? (result === "ok" ? await seenIn(root(), store.dir, r.run, () => fetch(0)) : {}) : waited && !old() && d.runner.exit(own)?.code === 0 ? await seenIn(root(), store.dir, own, () => fetch(0)) : {};
 		if (reads && seen.said !== undefined) [result, line] = ["red", seen.said];
-		const then = reads && seen.commit ? await runs(key, seen.commit) : [], began = r.kind === "deploy" ? begunOf(r) : undefined;
+		const then = reads && seen.commit ? await runs(key, seen.commit) : [], v = reads || waited ? undefined : st().versions.findLast((x) => x.commit === r.head);
+		const cuts = v ? await cutsIn(root(), store.dir, r.run, v.commit, st().versions.filter((x) => rank(x.version) > rank(v.version)).map((x) => x.commit), () => fetch(0)) : [];
 		if (reads && old()) return add({ ev: "end", run: r.run, result: "stopped" });
-		add({ ev: "end", run: r.run, result, ...seen, ...(began === undefined ? {} : { began }), ...(r.kind === "deploy" ? { ended: endOf(r, exit) } : {}), ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
+		add({ ev: "end", run: r.run, result, ...seen, ...(cuts.length ? { cuts } : {}), ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
 		if (waited && seen.commit) add(...await runs(key, seen.commit));
 	}
 	/** What a commit that was read says: what it stands for, and what follows from it. */
@@ -93,9 +90,7 @@ export function createDeploys(d: PartDeps): Part {
 		if (x && (x.undo ? commit !== x.from?.commit : undoFrom(s, x))) return [];
 		const held: Version[] = [];
 		for (const v of s.versions) if (commit === v.commit || await contains(root(), commit, v.commit)) held.push(v);
-		const upto = held.at(-1), sent = x?.undo ? undefined : x?.version ?? p.lost?.version ?? p.left; // only what is read first after a command can be its cut
-		const left = upto && upto.version !== x?.version && p.broken.includes(upto.version) ? upto : undefined, cut = sent && sent === upto?.version ? await cutOf(s, key, commit) : undefined;
-		const is = s.versions.findLast((v) => v.commit === commit)?.version ?? p.cuts[commit] ?? (cut?.own ? sent : undefined), [own, wreck] = left ? [undefined, is] : [is, undefined];
+		const upto = held.at(-1), left = upto && upto.version !== x?.version && p.broken.includes(upto.version) ? upto : undefined, is = versionAt(s, commit), [own, wreck] = left ? [undefined, is] : [is, undefined];
 		const live = left ? held.filter((v) => isLive(s, key, v.version)) : held, holds = live.at(-1)?.version;
 		const missing = s.versions.filter((v) => rank(v.version) < rank(holds) && !live.includes(v)).map((v) => v.version);
 		const label = left || !upto ? undefined : upto.label ?? await labelOf(upto.commit, commit);

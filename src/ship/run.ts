@@ -140,11 +140,11 @@ function tailOf(dir: string, run: string): string[] {
 const shown = (l: string): string => redact(l).slice(0, LINE);
 /** The end of a run's log, as it may be read. */
 export const logLines = (dir: string, run: string, max = 200): string[] => tailOf(dir, run).slice(-max).map(shown);
-/** The words of a `read` that could be a commit: 7 to 40 hex digits, neither part of a longer word nor of an id with dashes. */
+/** The words of a log that could be a commit: 7 to 40 hex digits, neither part of a longer word nor of an id with dashes. */
 export function hexWords(dir: string, run: string): string[] {
 	let text = "";
-	try { text = stripVTControlCharacters(readFileSync(join(runDir(dir, run), "out.log"), "utf8").slice(0, TAIL)); } catch { /* it printed nothing */ }
-	return [...new Set(text.toLowerCase().match(/(?<![\w-])[0-9a-f]{7,40}(?![\w-])/g) ?? [])].slice(0, 50);
+	try { text = stripVTControlCharacters(readFileSync(join(runDir(dir, run), "out.log"), "utf8")); } catch { /* it printed nothing */ }
+	return [...new Set(text.toLowerCase().match(/(?<![\w-])[0-9a-f]{7,40}(?![\w-])/g) ?? [])];
 }
 /** The end of a run's log for the page, within its lines and its bytes; undefined when there is no log. */
 export function logTail(dir: string, run: string): string[] | undefined {

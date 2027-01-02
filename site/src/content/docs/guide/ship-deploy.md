@@ -73,6 +73,7 @@ A date, a version number or a page that merely answers proves nothing.
 If `read` exits with 0 and names no commit that git knows, something unknown runs there: sb deploys nothing over it, holds the target and quotes what was printed.
 After you have looked, Go on lets the next deploy or undo take its place once, even if the program prints a different uptime each time. If that command says "not now" with 75, your Go on stays for its next try.
 Only Go on for this very stop does that. Ending your own pause, or going on after another stop, does not: sb first tells you what is there, and asks again.
+After a pause it does so even if it had told you before, since you may have put something else there.
 If a new read names a known commit, that permission ends and sb checks the commit instead.
 
 If the program cannot name its commit at all, leave `read` out.
@@ -99,10 +100,23 @@ After a deploy sb asks every 20 seconds, for at most ten minutes; otherwise it a
 A version counts as live when the running commit contains it.
 If you reset the base, a version missing from the new history does not count as live.
 Before each deploy, sb checks that the version it picked contains what runs there.
-A release commit made on top of the version can stand for it if its committer date lies between the start of that version's first `deploy`, on any target, and the end of `deploy` on this one, also when that deploy failed.
-Make it once and reuse it. A hotfix made before or after that is a change of its own: sb holds the target and names the times.
-So a `deploy` that only starts a build has to wait until that build has made its release commit.
-The date is all sb has to go by. A fix that somebody commits on top of a version while its `deploy` still runs, and puts there by hand, counts as that version, and the next one goes over it.
+
+### Release commits
+
+A `deploy` may make a release commit on top of the version, or use one that CI made. It then prints that commit's id, every time and before it puts the commit there:
+
+```sh
+git rev-parse "v1.4.0^{commit}"
+```
+
+That is how sb knows the commit as the version's own, on every target, even if this run then fails or says "not now".
+Make it once per version and reuse it.
+If a build makes it, `deploy` waits for the build, or exits with 75 until it can print the id.
+
+Any other commit on top of a version is somebody's change, whenever it was made. sb holds the target and names the version the commit is on top of.
+If that is a release commit which `deploy` did not print, let `deploy` print it from now on, merge this one back into the base and ship it.
+
+Print no other ids of commits on top of the version, as `git ls-remote` does: sb would take a colleague's fix for the release commit, and the next version would go over it.
 
 ## When a deploy fails
 

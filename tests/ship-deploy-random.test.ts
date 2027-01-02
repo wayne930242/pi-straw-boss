@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import { questions } from "../src/ship/allow.ts";
 import type { ShipEvent } from "../src/ship/events.ts";
 import { EMPTY, fold, foldAll, type State } from "../src/ship/fold.ts";
-import { BEGUN, runShipLook } from "../src/ship/seen.ts";
+import { runShipLook } from "../src/ship/seen.ts";
 import { runDir } from "../src/ship/store.ts";
 import { covers, rank } from "../src/ship/targets.ts";
 import { git, HOUR, MIN, type Play, ShipWorld } from "./ship-world.ts";
@@ -21,14 +21,16 @@ const KEYS = ["one", "two", "cust"], READ = ': read $SHIP_TARGET; test ! -e "$HO
 
 /**
  * The bar: no version goes over what sb did not put there, unless he said go after sb told him of it. This judge knows the world and no record: what stands on each target and who put it there, what the target answered, what sb sent, and each go.
- * What it forgives: a commit that the version holds; what the target never answered although it was asked in time; and a commit made on a version while that one was deployed, which its date alone cannot tell from a cut (the guide says so).
+ * What it forgives: a commit that the version holds, and what the target never answered although it was asked in time. And no hold says that somebody changed a target by hand unless somebody put that very commit there.
  */
 class Bar {
 	readonly broken: string[] = []; /** The event before the first of them. */ n = 0;
+	/** The cuts that deploys made, each with its version's commit. */ readonly cuts = new Map<string, string>();
+	readonly #hands = new Map<string, string[]>();
 	readonly #on = new Map<string, { text: string; hand: boolean; said?: true; let?: true }>();
 	readonly #at = new Map<string, { /** Since the last command or go: */ down: number; proven: boolean; /** When it last answered. */ answered: number; /** Messages before this one are about something else. */ from: number; let: boolean }>();
 	/** Every command that began; one that said "not now" is taken out again. */
-	#runs: { key: string; to: string; undo: boolean; before?: string | undefined; at: number; end?: number }[] = [];
+	#runs: { key: string; to: string; undo: boolean; before?: string | undefined; over?: true }[] = [];
 	readonly #holds = new Map<string, boolean>(); readonly #commits = new Set<string>();
 	readonly world: () => ShipWorld;
 	constructor(world: () => ShipWorld) { this.world = world; }
@@ -38,7 +40,8 @@ class Bar {
 		if (!this.#holds.has(key)) try { git(this.world().root, "merge-base", "--is-ancestor", other, commit); this.#holds.set(key, true); } catch { this.#holds.set(key, false); }
 		return this.#holds.get(key)!;
 	}
-	put(key: string, text: string, hand = true): void { writeFileSync(join(this.world().dir, key), `${text}\n`); this.#on.set(key, { text, hand }); }
+	put(key: string, text: string, hand = true): void { writeFileSync(join(this.world().dir, key), `${text}\n`); this.#on.set(key, { text, hand }); if (hand) this.#hands.set(key, [...this.#hands.get(key) ?? [], text]); }
+	byHand = (key: string, commit = ""): boolean => this.#hands.get(key)?.some((text) => text.startsWith(commit)) ?? false;
 	/** The target was asked: `out` where it answered, else it failed or said "not now". */
 	asked(key: string, out: string | undefined, down: boolean): void {
 		const x = this.#of(key), on = this.#on.get(key);
@@ -49,11 +52,13 @@ class Bar {
 		if (this.#commit(on.text)) Object.assign(x, { let: false, from: this.world().told.length });
 	}
 	#commit(text: string): boolean { try { if (!this.#commits.has(text) && git(this.world().root, "rev-parse", "-q", "--verify", `${text}^{commit}`) === text) this.#commits.add(text); } catch { /* words */ } return this.#commits.has(text); }
-	/** He, or the lead, said go. */
-	go(key: string): void {
+	/** He paused it: he may put something else there now, so what he was told and let go before is over. */
+	pause(key: string): void { Object.assign(this.#of(key), { let: false, from: this.world().told.length }); delete this.#on.get(key)?.let; }
+	/** He, or the lead, said go. It is one for what is there if the last stop he was told of was for that, and it did not only end his own pause. */
+	go(key: string, his: boolean): void {
 		const x = this.#of(key), on = this.#on.get(key);
 		Object.assign(x, { down: 0, proven: false });
-		if (!this.world().told.slice(x.from).some((m) => m.text.includes(`to ${key} are held`) && m.text.includes("names no commit"))) return;
+		if (his || !this.world().told.slice(x.from).findLast((m) => m.text.includes(`to ${key} are held`))?.text.includes("names no commit")) return;
 		met("a go for what is there");
 		x.let = true;
 		if (on && !this.#commit(on.text)) on.let = true;
@@ -64,18 +69,17 @@ class Bar {
 		const fault = (text: string) => { this.n ||= state.n; this.broken.push(`${what} ${text}`); };
 		if (!x.proven) fault("without a read before it");
 		if (on?.hand && !on.let && !x.let && !(undo && (on.text === last?.to || on.text === last?.before))) {
-			const commit = this.#commit(on.text), over = commit ? state.versions.toReversed().find((v) => v.commit !== on.text && this.holds(on.text, v.commit))?.commit : undefined, made = over ? Number(git(this.world().root, "show", "-s", "--format=%ct", on.text)) : 0;
-			const cut = over !== undefined && made >= Math.floor(Math.min(...this.#runs.filter((r) => !r.undo && r.to === over).map((r) => r.at)) / 1000) && made * 1000 <= (this.#runs.findLast((r) => !r.undo && r.to === over && r.key === key)?.end ?? -Infinity), unseen = !on.said && (x.down >= 2 || now - x.answered <= MIN);
-			if (!(commit && this.holds(to, on.text)) && !cut && !unseen) fault(`went over ${on.text.slice(0, 12)}, which ${on.said ? "was read there" : "nobody looked for"}, and no go was given for it`);
+			const unseen = !on.said && (x.down >= 2 || now - x.answered <= MIN);
+			if (!(this.#commit(on.text) && this.holds(to, on.text)) && !unseen) fault(`went over ${on.text.slice(0, 12)}, which ${on.said ? "was read there" : "nobody looked for"}, and no go was given for it`);
 		}
 		Object.assign(x, { down: 0, proven: false });
-		this.#runs.push({ key, to, undo, before: on?.text, at: now });
+		this.#runs.push({ key, to, undo, before: on?.text });
 	}
 	/** It is over. `ran`: it did not say "not now". */
 	ends(key: string, ran: boolean): void {
-		const run = this.#runs.findLast((r) => r.key === key && r.end === undefined)!;
+		const run = this.#runs.findLast((r) => r.key === key && !r.over)!;
 		if (!ran) { this.#runs = this.#runs.filter((r) => r !== run); return; }
-		run.end = this.world().now;
+		run.over = true;
 		Object.assign(this.#of(key), { let: false, from: this.world().told.length });
 	}
 	text = (key: string): string | undefined => this.#on.get(key)?.text;
@@ -86,13 +90,17 @@ class Bar {
  * 84 that a failed read changes nothing of what is there, 7 also that what was read in a turn counts. 26 reaches what the others do not. `SB_SHIP_SEEDS=1,2,3` runs others.
  */
 const STEPS = 13, SEEDS = (process.env.SB_SHIP_SEEDS ?? "7,9,26,34,36,62,71,84").split(",").map(Number);
-for (const seed of SEEDS) test(`the targets' invariants hold over a random run (seed ${seed})`, async () => {
+type How = "good" | "red" | "half" | "silent" | "closed" | "closed after its cut" | "lost" | "lost after";
+/** What a script says of the world: how a deploy and a read end, what happens right after a command, and the target whose deploy uses a cut and does not print it. Where it says nothing, all goes well. */
+interface Plan { deploy?: How; read?: "lost"; after?: ((key: string) => void) | undefined; quiet?: string }
+type Moves = Awaited<ReturnType<typeof open>>;
+async function open(seed: number, script?: { cutting: boolean }) {
 	const next = random(seed * 7919), one = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)]!, steps: string[] = [];
 	let calm = false, files = 0, words = 0, bad = "";
-	const tried = new Set<string>(), cutting = next() < 0.4, cuts = new Map<string, string>(), bar = new Bar(() => world);
+	const tried = new Set<string>(), cutting = script?.cutting ?? next() < 0.4, cuts = new Map<string, string>(), bar = new Bar(() => world), plan: Plan = {};
 	const there = (key: string) => bar.text(key) ?? "";
 	/** A commit on top of another, of this moment. */
-	const onTop = (of: string, what: string) => execFileSync("git", ["commit-tree", `${of}^{tree}`, "-p", of, "-m", `${what} ${files++}`], { cwd: world.root, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example", GIT_COMMITTER_DATE: new Date(world.now).toISOString() } }).trim();
+	const onTop = (of: string, what: string, cwd = world.root) => execFileSync("git", ["commit-tree", `${of}^{tree}`, "-p", of, "-m", `${what} ${files++}`], { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example", GIT_COMMITTER_DATE: new Date(world.now).toISOString() } }).trim();
 	const byHand = (key: string, fix = false) => {
 		const all = known(), what = fix ? "a hotfix" : one(all.length ? ["words", "words", "a version", "a hotfix", "a hotfix"] as const : ["words"] as const), at = world.state.targets?.[key]?.tries?.commit;
 		bar.put(key, what === "words" ? one(["1.4.1-hotfix", "2.0.0-other", "abcdef1", "c".repeat(40)]) : what === "a version" ? one(all) : onTop((fix || next() < 0.6) && at ? at : one(all), "hotfix"));
@@ -100,20 +108,26 @@ for (const seed of SEEDS) test(`the targets' invariants hold over a random run (
 	};
 	type Done = Exclude<Play, "held" | "real">;
 	const asked = (key: string): Done => {
-		const at = there(key), how = calm ? "good" : one([...Array.from({ length: 20 }, () => "good"), "down", "down", "hang", "odd", "closed", "lost"]);
+		const at = there(key), how = plan.read ?? (calm ? "good" : one([...Array.from({ length: 20 }, () => "good"), "down", "down", "hang", "odd", "closed", "lost"]));
 		const is: Done = how === "lost" ? "lost" : how === "closed" ? { code: 75 } : how === "hang" ? { code: null, late: true } : how === "odd" ? { code: 0, out: "2027-01-04\n" } : !at || how === "down" || (!calm && off.has(key)) ? { code: 1, out: "down\n" } : { code: 0, out: `${next() < 0.3 ? at.slice(0, 9) : at}\n` };
 		if (is !== "lost") bar.asked(key, is.code === 0 ? is.out : undefined, is.code !== 75);
 		return is;
 	};
-	/** What a command does to its target, and how it ends: the two need not agree. */
-	const act = (key: string, to: string, gone = false): Done => {
+	/** What a command does to its target, and how it ends: the two need not agree. Where the project makes cuts, it makes one per version, and prints it each time. */
+	const act = (key: string, to: string, run: string, gone = false): Done => {
 		if (!calm && bad === "next" && !tried.has(to)) bad = to; // the next version that goes anywhere is the bad one
 		tried.add(to);
-		const how = gone ? one(["lost", "lost after"]) : calm ? "good" : to === bad ? one(["red", "silent", "half"]) : one([...Array.from({ length: 8 }, () => "good"), "red", "red", "half", "half", "silent", "closed", "closed", "lost", "lost after"]);
-		if (["good", "half", "lost after"].includes(how)) { if (cutting && !cuts.has(to)) (cuts.set(to, onTop(to, "cut")), met("a cut")); bar.put(key, cuts.get(to) ?? to, false); }
-		bar.ends(key, how !== "closed");
+		const how: How = gone ? one(["lost", "lost after"]) : plan.deploy ?? (calm ? "good" : to === bad ? one(["red", "silent", "half"]) : one([...Array.from({ length: 8 }, () => "good" as const), "red", "red", "half", "half", "silent", "closed", "closed after its cut", "lost", "lost after"]));
+		if (cutting && how !== "closed" && how !== "lost" && known().includes(to)) {
+			if (!cuts.has(to)) (cuts.set(to, onTop(to, "cut")), met("a cut"));
+			bar.cuts.set(cuts.get(to)!, to);
+			if (plan.quiet !== key) appendFileSync(join(runDir(world.home, run), "out.log"), `release commit ${cuts.get(to)}\n`);
+		}
+		if (["good", "half", "lost after"].includes(how)) bar.put(key, cuts.get(to) ?? to, false);
+		bar.ends(key, !how.startsWith("closed"));
+		plan.after?.(key);
 		if (!calm && !gone && next() < 0.08) (byHand(key), met("by hand right after a command"));
-		return how === "good" || how === "silent" ? { code: 0 } : how === "closed" ? { code: 75, out: "closed\n" } : how.startsWith("lost") ? "lost" : { code: 1, out: "error\n" };
+		return how === "good" || how === "silent" ? { code: 0 } : how.startsWith("closed") ? { code: 75, out: "closed\n" } : how.startsWith("lost") ? "lost" : { code: 1, out: "error\n" };
 	};
 	/** Targets that do not answer for a while, and whether every command waits for "let run". */
 	const off = new Set<string>();
@@ -125,11 +139,11 @@ for (const seed of SEEDS) test(`the targets' invariants hold over a random run (
 		if (!isDeploy(command)) return asked(key);
 		const undo = world.state.runs[run]!.kind === "undo";
 		bar.starts(key, to, undo);
-		return !calm && (slow || next() < 0.3) ? "held" : act(key, to);
+		return !calm && (slow || next() < 0.3) ? "held" : act(key, to, run);
 	};
 	const world: ShipWorld = (w = new ShipWorld({ ship: settings("deploy $SHIP_TARGET"), play, tabs: { run: () => new Promise(() => {}), sleep: async () => {} } }));
 	await world.on();
-	if (next() < 0.5) mkdirSync(join(world.stateDir, "locks", "lines", "one"), { recursive: true });
+	if (!script && next() < 0.5) mkdirSync(join(world.stateDir, "locks", "lines", "one"), { recursive: true });
 	const ship = async (over: object = {}) => void (await world.entry(`fix/${files}`, { [`f${files++}.txt`]: "x\n" }, over as Record<string, unknown>));
 	/** The commands that wait or run go on. One whose turn comes reads once more, and may not begin. `gone`: the computer went down under them. */
 	const free = async (gone = false) => {
@@ -142,16 +156,16 @@ for (const seed of SEEDS) test(`the targets' invariants hold over a random run (
 				rmSync(dark, { force: true });
 				bar.asked(key, down ? undefined : at, true);
 				if (!began) { met("a turn that did not begin"); world.release(command, gone ? "lost" : { code: 75, out: "not now\n" }); continue; }
-				utimesSync(join(runDir(world.home, run), BEGUN), world.now / 1000, world.now / 1000); // the fixture has a clock of its own
 				met("a turn");
 				bar.starts(key, to, undo);
 			}
-			world.release(command, act(key, to, gone));
+			world.release(command, act(key, to, run, gone));
 		}
 	};
 	const known = () => world.state.versions.map((v) => v.commit);
 	const word = async () => { const r = Object.values(world.state.runs).find((x) => x.kind === "deployer" && !x.end), v = r && world.state.versions.find((x) => x.commit === r.head); if (!r || !v) return; const verb = one(["again", "blame", "hold"]); met(verb); await world.call({ role: "tab", session: `ship-deployer-${r.run}`, do: verb, entry: `#${v.places[0]!.place}`, why: "broken" }); };
-	const go = async (role: string, on: string[] = ["one", "two"]) => { for (const key of on) { const from = world.events.length; await world.call({ do: "go", role, on: key }); if (world.events.slice(from).some((e) => e.ev === "go" && e.by !== "sb")) bar.go(key); } }; // it also counts where the server dies before it answers
+	const go = async (role: string, on: string[] = ["one", "two"]) => { for (const key of on) { const from = world.events.length, his = world.state.holds[key]?.by === "boss"; await world.call({ do: "go", role, on: key }); if (world.events.slice(from).some((e) => e.ev === "go" && e.by !== "sb")) bar.go(key, his); } }; // it also counts where the server dies before it answers
+	const pause = async (on: string, over: object = {}) => { await world.call({ do: "hold", role: "boss", on, ...over }); bar.pause(on); };
 	const calls: [string, () => Promise<unknown>][] = [
 		["ship", ship], ["ship", ship], ["ship", ship],
 		["ship alone", () => ship({ alone: true, undo: "by hand" })],
@@ -175,7 +189,7 @@ for (const seed of SEEDS) test(`the targets' invariants hold over a random run (
 		["yes", async () => { const q = one(questions(world.state)); if (q) (await world.ship.press({ act: "allow", repo: world.ship.views()[0]!.id, press: `yes-${files}-${steps.length}-aaaaaaaa`, id: q.id }, "gui"), met("yes")); }],
 		["pause", async () => {
 			const on = one(["one", "one", "two"]);
-			await world.call({ do: "hold", role: "boss", on, ...(next() < 0.3 ? { until: "1h" } : {}) });
+			await pause(on, next() < 0.3 ? { until: "1h" } : {});
 			if (next() < 0.6) { byHand(on); await ship(); await world.settle(); await world.later(16 * MIN); await go("boss", [on]); met("by hand in his pause"); }
 		}],
 		...Array.from({ length: 3 }, (): [string, () => Promise<unknown>] => ["go", () => go(one(["lead", "boss", "boss"]))]),
@@ -186,7 +200,11 @@ for (const seed of SEEDS) test(`the targets' invariants hold over a random run (
 	];
 	calm = true; // one version stands everywhere, so there is something to go back to
 	await ship(); await world.settle(); await world.later(20_000); await free(); await world.settle(); await world.later(20_000);
-	calm = false;
+	if (!script) calm = false;
+	return { world, bar, plan, cuts, steps, calls, next, one, there, known, onTop, ship, pause, go, free, calmly: () => { calm = true; } };
+}
+for (const seed of SEEDS) test(`the targets' invariants hold over a random run (seed ${seed})`, async () => {
+	const { world, bar, steps, calls, next, one, there, free, calmly } = await open(seed);
 	for (let i = 0; i < STEPS; i++) {
 		const [name, job] = one(calls);
 		steps.push(name);
@@ -199,7 +217,7 @@ for (const seed of SEEDS) test(`the targets' invariants hold over a random run (
 	}
 	// Once commands work and time goes on, each target has the newest version, or stands where somebody knows why: a stop that was told, a question to him, or a failure after which nothing was merged.
 	world.killAt = undefined;
-	calm = true;
+	calmly();
 	world.restart();
 	for (let i = 0; i < 6; i++) { await free(); await world.settle(); await free(); await world.later(16 * MIN); }
 	assert.deepEqual(bar.broken, [], `seed ${seed}, at the end: ${steps.join(", ")}\n${last(world, bar.n)}`);
@@ -242,7 +260,8 @@ function check(world: ShipWorld, bar: Bar, where: string): void {
 			}
 		}
 		if (e.ev === "end") for (const [key, run] of open) if (run === e.run) open.delete(key);
-		if (e.ev === "failed") { assert.ok(!e.undone || !broken.get(e.target)?.has(e.undone), `it went back to a version that failed, ${where}`); if (e.why.is === "deploy") broken.set(e.target, new Set([...broken.get(e.target) ?? [], e.version])); }
+		if (e.ev === "hold" && e.why.is === "by-hand") assert.ok(bar.byHand(e.on, e.why.raw?.slice(0, 7)), `${e.on} is held for a change by hand, and nobody made one: ${e.why.raw}, ${where}`);
+		if (e.ev === "failed") { const to = e.undone && (s.versions.find((v) => v.commit === (bar.cuts.get(e.undone!) ?? e.undone))?.version ?? e.undone); assert.ok(!to || !broken.get(e.target)?.has(to), `it went back to a version that failed, ${where}`); if (e.why.is === "deploy") broken.set(e.target, new Set([...broken.get(e.target) ?? [], e.version])); }
 		if (e.ev === "running") { const last = Object.values(s.runs).findLast((r) => r.of === e.target && r.end?.commit); assert.ok(world.ran.some((r) => r.run === last?.run), where); assert.equal(last!.end!.commit, e.commit, `6: what runs there is not from a read, ${where}`);
 			const bad = broken.get(e.target), x = s.targets![e.target]!.tries;
 			assert.ok(!bad?.has(e.upto ?? "") || (x && !x.undo && x.version === e.upto), `${e.upto} failed and is called live, ${where}`);
@@ -262,4 +281,58 @@ function check(world: ShipWorld, bar: Bar, where: string): void {
 test("the random runs came by what they are for", () => {
 	const often: Record<string, number> = { deploy: 15, undo: 3, readback: 50, undone: 2, failed: 3, "by hand: words": 2, "by hand: a version": 1, "by hand: a hotfix": 2, "by hand in his pause": 1, "by hand right after a command": 1, "a reset": 1, "a failed one answers": 1, yes: 1, "hold:by-hand": 1, "hold:lacks": 1, "a go for what is there": 1, "killed in a deploy": 1, "a turn": 1, "a turn that did not begin": 1, "the computer went down": 1, "off for a while": 1, "a cut": 1 };
 	assert.deepEqual(Object.entries(often).filter(([what, n]) => (reached.get(what) ?? 0) < n).map(([what]) => what), [], [...reached].map(([k, v]) => `${k} ${v}`).join(", "));
+});
+
+/** What luck does not reach. One version stands everywhere, and then each thing happens in its order. */
+const scripts: [name: string, cutting: boolean, job: (x: Moves & { few(): Promise<void>; arrived(...keys: string[]): void }) => Promise<void>][] = [
+	["a deploy makes its cut and then says not now", true, async ({ world, plan, ship, few, arrived }) => {
+		for (let i = 0; i < 2; i++) { plan.deploy = "closed after its cut"; await ship(); await few(); delete plan.deploy; await world.later(16 * MIN); await few(); }
+		arrived("one", "two");
+	}],
+	["a fix made before a deploy is put there after it", false, async ({ world, bar, plan, there, known, onTop, ship, pause, go, few }) => {
+		await pause("two"); await ship(); await few(); world.now += HOUR;
+		const fix = onTop(known().at(-1)!, "hotfix"); world.now += HOUR;
+		plan.after = (key) => { if (key === "two") (bar.put(key, fix), delete plan.after); };
+		await go("boss", ["two"]); await few(); await ship(); await few();
+		assert.deepEqual([there("two"), world.state.holds.two?.why.is], [fix, "by-hand"]);
+	}],
+	["other words are put there in his pause over a hold", false, async ({ world, bar, there, ship, pause, go, few, arrived }) => {
+		bar.put("one", "1.4.1-hotfix"); await ship(); await few();
+		await pause("one"); bar.put("one", "2.0.0-other"); await world.later(30 * MIN);
+		for (let i = 0; i < 2; i++) { await go("boss", ["one"]); await few(); }
+		assert.equal(there("one"), "2.0.0-other"); await go("boss", ["one"]); await few();
+		arrived("one", "two");
+	}],
+	["two reads break off while a go is open, and then his pause", false, async ({ world, bar, plan, there, ship, pause, go, few, arrived }) => {
+		bar.put("one", "1.4.1-hotfix"); plan.deploy = "closed"; await ship(); await few(); await go("boss", ["one"]); await few();
+		plan.read = "lost"; await world.later(16 * MIN); await few(); delete plan.read; assert.equal(world.state.holds.one?.why.is, "lost");
+		await pause("one"); bar.put("one", "2.0.0-other"); await world.later(30 * MIN); delete plan.deploy;
+		for (let i = 0; i < 2; i++) { await go("boss", ["one"]); await few(); }
+		assert.equal(there("one"), "2.0.0-other"); await go("boss", ["one"]); await few();
+		arrived("one");
+	}],
+	["CI makes the cut between two runs, and the later one names it", true, async ({ world, plan, cuts, known, onTop, ship, few, arrived }) => {
+		plan.deploy = "closed"; await ship(); await few();
+		const v = known().at(-1)!, cut = onTop(v, "cut", world.origin); git(world.origin, "update-ref", "refs/tags/v1.4.0", cut); cuts.set(v, cut);
+		delete plan.deploy; await world.later(16 * MIN); await few(); await ship(); await few();
+		arrived("one", "two");
+	}],
+	["the record is rotated before the next target takes the cut", true, async ({ world, plan, ship, pause, go, few, arrived }) => {
+		plan.quiet = "two"; await pause("two"); await ship(); await few(); await world.later(16 * 24 * HOUR); world.rotate();
+		await go("boss", ["two"]); await few(); await ship(); await few();
+		arrived("one", "two");
+	}],
+];
+for (const [name, cutting, job] of scripts) test(`the targets' invariants hold where ${name}`, async () => {
+	const x = await open(1, { cutting }), { world, bar } = x;
+	let fault: unknown;
+	try {
+		await job({
+			...x, few: async () => { for (let i = 0; i < 3; i++) await world.later(20_000); },
+			arrived: (...keys) => { const v = x.known().at(-1)!; for (const key of keys) assert.deepEqual([x.there(key), world.state.holds[key]?.why], [x.cuts.get(v) ?? v, undefined], key); },
+		});
+	} catch (error) { fault = error; }
+	assert.deepEqual(bar.broken, [], `${name}\n${last(world, bar.n)}`);
+	check(world, bar, name);
+	if (fault) throw fault; // the judge speaks first
 });

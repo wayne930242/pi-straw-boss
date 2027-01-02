@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ShipEvent } from "../src/ship/events.ts";
 import { releaseRecorded } from "../src/pool/releases.ts";
 import { parseSettings } from "../src/ship/settings.ts";
-import { BEGUN, runShipLook } from "../src/ship/seen.ts";
+import { BEGUN, cutsIn, runShipLook } from "../src/ship/seen.ts";
 import { runDir } from "../src/ship/store.ts";
 import { CLI, commit, git, HOUR, MIN, type Play, ShipWorld, type WorldOptions } from "./ship-world.ts";
 
@@ -361,30 +361,57 @@ test("an alone version goes by itself, is not undone, and its repair ships in on
 	assert.deepEqual([deploys().at(-1), at()], ["v6", commitOf("v6")]);
 });
 
-/** The fixture dates it by its own clock. */
-const makeCut = 'git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"';
+/** A `deploy` that makes the release commit of its version once and prints it; then it puts that there. */
+const MAKE = 'v=$(git rev-parse -q --verify "cut/$SHIP_VERSION^{commit}") || { v=$(git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"); git tag "cut/$SHIP_VERSION" "$v"; }; echo "release commit $v"', CUT = `${MAKE}; echo "$v" > "$HOME/$SHIP_TARGET"`, tag = (v: string) => git(w.root, "rev-parse", `cut/${v}`), isCut = (c: string) => c.includes("release commit");
 test("a stable cut stands for its version, and the way back finds the same one", async () => {
-	const cut = `v=$(git -C "$SHIP_ROOT" rev-parse "cut/$SHIP_VERSION" 2>/dev/null) || { v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; v=$(git rev-parse "cut/$SHIP_VERSION"); }; echo "$v" > "$HOME/test"`;
-	await open({ test: { deploy: cut, read: READ } });
+	await open({ test: { deploy: CUT, read: READ } });
 	await ship();
-	const first = at();
-	assert.notEqual(first, commitOf("v1"));
-	assert.deepEqual([view().now?.version, view().now?.commit, entry(1).state], ["v1", first, "live"]);
-	w.play = (c) => (c === cut && given() === "v2" ? { code: 1 } : "real");
+	assert.notEqual(at(), commitOf("v1"));
+	assert.deepEqual([at(), view().now?.version, view().now?.commit, entry(1).state], [tag("v1"), "v1", tag("v1"), "live"]);
+	w.play = (c) => (isCut(c) && given() === "v2" ? { code: 1 } : "real");
 	await ship();
-	assert.deepEqual([at(), of("failed")[0]!.undone], [first, "v1"]);
+	assert.deepEqual([at(), of("failed")[0]!.undone], [tag("v1"), "v1"]);
 });
 
 test("a deploy with a stable cut that broke off and came through stands for its version", async () => {
-	const cut = `v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; echo "$v" > "$HOME/test"`;
-	await open({ test: { deploy: cut, read: READ } });
+	await open({ test: { deploy: CUT, read: READ } });
 	await ship();
-	w.play = (c) => { if (c !== cut) return "real"; const { cwd, env } = w.ran.at(-1)!; execFileSync("sh", ["-c", cut], { cwd, env: { ...process.env, ...env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example", GIT_COMMITTER_DATE: new Date(w.now).toISOString() } }); return "lost"; };
+	w.play = (c) => { if (!isCut(c)) return "real"; const { cwd, env } = w.ran.at(-1)!; return { code: null, out: execFileSync("sh", ["-c", c], { cwd, encoding: "utf8", env: { ...process.env, ...env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example" } }) }; };
 	await ship();
-	assert.deepEqual([view().now?.version, view().now?.foreign, entry(2).state], ["v2", undefined, "live"]);
+	assert.deepEqual([of("end").filter((e) => e.cuts).at(-1)!.result, view().now?.version, view().now?.foreign, entry(2).state], ["lost", "v2", undefined, "live"]);
 	w.play = () => "real";
 	await ship();
 	assert.deepEqual([view().hold, view().now?.version], [undefined, "v3"]);
+});
+
+test("a release commit whose deploy then says not now stands for its version", async () => {
+	await open({ test: { deploy: `${MAKE}; test -e "$HOME/built" || { echo "the build is not there yet"; exit 75; }; echo "$v" > "$HOME/$SHIP_TARGET"`, read: READ } });
+	for (const v of ["v1", "v2"]) {
+		await ship(); put("built", ""); await w.later(16 * MIN); rmSync(join(w.dir, "built"));
+		assert.deepEqual([at(), view().now?.version, view().hold], [tag(v), v, undefined]);
+	}
+	await ship(); put("test", tag("v3")); await w.later(16 * MIN);
+	assert.deepEqual([view().now?.version, view().hold, runs("deploy").filter((r) => r.head === commitOf("v3")).length], ["v3", undefined, 1], "the build put it there itself");
+});
+
+test("a cut that only the first target's deploy named counts on the next one, also once the record of that run is gone", async () => {
+	await open({ test: { deploy: CUT, read: T.read }, prod: { deploy: 'git rev-parse "cut/$SHIP_VERSION" > "$HOME/$SHIP_TARGET"', read: T.read, after: "test" } });
+	await press({ act: "hold", on: "prod" }); await ship();
+	await w.later(16 * 24 * HOUR); w.rotate();
+	assert.ok(!Object.values(w.state.runs).some((r) => r.kind === "deploy"));
+	await go("prod", "boss"); await w.settle(); await twice();
+	assert.deepEqual([at("prod"), view("prod").now?.version], [tag("v1"), "v1"]);
+	await ship();
+	assert.deepEqual([at("prod"), view("prod").now?.version, view("prod").hold], [tag("v2"), "v2", undefined]);
+});
+
+test("of all ids in a deploy's log only commits on top of its version are its cuts, and none that holds a newer one", async () => {
+	await open({ test: T }); await ship(); await ship();
+	const ids = Array.from({ length: 4000 }, (_, i) => (0xa00000000000 + i * 7919).toString(16)), cut = on("v1", w.now), far = w.push({ "far.txt": "1\n" }), dir = runDir(w.home, "log");
+	const named = (v: string, later: string[], ...words: string[]) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "out.log"), [...ids, ...words, ...ids.map((x) => `${x}: pulled`)].join("\n")); return cutsIn(w.root, w.home, "log", commitOf(v), later.map(commitOf)); };
+	assert.deepEqual(await named("v1", ["v2"], commitOf("v1"), git(w.root, "rev-parse", `${commitOf("v1")}~1`), on("v2", w.now), `[release ${cut.slice(0, 9)}] 1.4.0`), [cut]);
+	assert.deepEqual(await named("v2", [], far), [far], "one that git has to fetch first");
+	assert.deepEqual(await named("v2", []), []);
 });
 
 test("a hotfix that was not merged back holds again after go, and after the merge back it goes on", async () => {
@@ -500,24 +527,20 @@ test("a go for words ends when a read names a commit", async () => {
 	assert.deepEqual([at(), view().hold?.why.is], ["2.0.0-other", "lacks"]);
 });
 
-for (const log of [false, true]) test(`a hotfix on top of a version stays when the computer went down in that deploy (${log ? "with" : "without"} a log)`, async () => {
+test("a hotfix on top of a version stays when the computer went down in that deploy", async () => {
 	await open({ test: T }); await ship();
 	w.play = (c) => (c === deployOf("test") ? "held" : "real"); await ship();
-	const run = runs("deploy").at(-1)!.run, out = join(runDir(w.home, run), "out.log");
 	w.ship.close(); w.release(deployOf("test"), "lost");
-	if (log) { writeFileSync(out, "copying\n"); utimesSync(out, (w.now + 10 * MIN) / 1000, (w.now + 10 * MIN) / 1000); }
 	w.now += 30 * MIN; const fix = on("v2", w.now); put("test", fix); w.now += 30 * MIN;
-	w.play = () => "real"; w.restart(); await w.settle();
-	assert.deepEqual([of("end").find((e) => e.run === run)!.ended, view().now?.foreign], [w.now - (log ? 50 : 60) * MIN, true]);
-	await ship();
-	assert.deepEqual([at(), view().hold?.why.is], [fix, "by-hand"]);
+	w.play = () => "real"; w.restart(); await w.settle(); await ship();
+	assert.deepEqual([at(), view().now?.foreign, view().hold?.why.is], [fix, true, "by-hand"]);
 });
 
 test("a deploy that made its cut and then failed is undone; where its cut stays it is no change by hand, and the repair may go over it", async () => {
-	const cut = `v=$(git rev-parse -q --verify "cut/$SHIP_VERSION^{commit}") || { v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; }; echo "$v" > "$HOME/test"; test "$SHIP_VERSION" != v2`, tag = (v: string) => git(w.root, "rev-parse", `cut/${v}`);
+	const cut = `${CUT}; test "$SHIP_VERSION" != v2`;
 	await open({ test: { deploy: cut, read: READ } }); await ship(); await ship();
 	assert.deepEqual([at(), of("failed")[0]!.undone, view().hold], [tag("v1"), "v1", undefined]);
-	await endDeployer("blame"); w.play = (c) => (c === cut && given() === "v1" ? { code: 1, out: "disk full\n" } : "real");
+	await endDeployer("blame"); w.play = (c) => (isCut(c) && given() === "v1" ? { code: 1, out: "disk full\n" } : "real");
 	await go(); await w.settle();
 	assert.deepEqual([at(), view().hold?.why.is, view().undoFrom], [tag("v2"), "undo", "v2"]);
 	await endDeployer("blame"); await w.later(16 * MIN);
@@ -559,13 +582,12 @@ test("a failed deploy that left words there is held with its name, and go takes 
 	assert.deepEqual([at(), deploys(), of("failed").map((f) => f.undone), view().hold], [commitOf("v1"), ["v1", "v2", "v1"], ["v1"], undefined]);
 });
 
-test("a cut dated after the end of its command is held with the rule and both times", async () => {
+test("a cut that its deploy does not name is held, and the message says what to print", async () => {
 	await open({ test: T }); await ship();
-	w.play = (c) => (c === deployOf("test") ? (put("test", on(given(), w.now + 30 * SEC)), { code: 0 }) : "real");
+	w.play = (c) => (c === deployOf("test") ? (put("test", on(given(), w.now)), { code: 0 }) : "real");
 	await ship(); w.play = () => "real"; await ship();
-	const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
-	assert.equal(view().hold?.why.is, "by-hand");
-	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} was made at ${utc(w.now + 30 * SEC)} UTC. Only a commit made while v2 was deployed, from ${utc(w.now)} UTC to ${utc(w.now)} UTC, counts as v2`), w.told[0]!.text);
+	assert.deepEqual([at(), view().hold?.why], [at(), { is: "by-hand", raw: at()!.slice(0, 7), on: "v2" }]);
+	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} is on top of v2, and no deploy of v2 named it. If deploy makes it, let it print the commit`), w.told[0]!.text);
 });
 
 test("not now is no failure of an undo, however often its command and its read say it", async () => {
@@ -603,20 +625,6 @@ test("a go on another hold is none for words sb did not tell of; the next one is
 	assert.deepEqual([at(), view().hold?.why.is], ["unidentified", "lacks"]);
 	await go(); await w.settle();
 	assert.deepEqual([deploys(), w.ran.findLast((r) => r.command === deployOf("test"))!.env.SHIP_PREVIOUS], [["v1", "v2", "v1", "v2"], ""]);
-});
-
-for (const how of ["lost", "ok"] as const) test(`a hotfix made after a deploy ended (${how}) is not its stable cut`, async () => {
-	await open({ test: T });
-	await ship();
-	let fix = "";
-	w.play = (c) => {
-		if (c !== deployOf("test") || given() !== "v2") return "real";
-		const { head, cwd } = w.ran.at(-1)!;
-		fix = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", head, "-m", "later"], { cwd, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: new Date(w.now + MIN).toISOString() } }).trim();
-		put("test", fix); return how === "lost" ? "lost" : { code: 0 };
-	};
-	await ship(); await ship();
-	assert.deepEqual([view().now?.foreign, view().hold?.why.is, at()], [true, "by-hand", fix]);
 });
 
 test("one failed read starts no deploy: a hotfix that restarts just then stays; a target that is down takes its repair", async () => {
@@ -799,26 +807,61 @@ test("words on a target that waits for another are asked about only once a versi
 	assert.deepEqual([at("prod"), view("prod").hold?.why], ["1.5.0-other", { is: "lacks", raw: "it names no commit: 1.5.0-other" }]);
 });
 
-for (const way of ["before the deploy", "while it waited for its turn"]) test(`a fix committed on a version ${way} is no cut of it`, async () => {
+for (const way of ["before the deploy", "while it waits for its turn", "while it runs"]) test(`a fix committed on a version ${way} is no cut of it`, async () => {
 	await open({ test: T }); await ship();
-	if (way !== "before the deploy") mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
+	if (way === "while it waits for its turn") mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
 	let shut = way === "before the deploy";
-	w.play = (c) => (isTurn(c) ? "held" : c !== deployOf("test") || given() !== "v2" ? "real" : shut ? { code: 75, out: "closed\n" } : (put("test", fix), { code: 1, out: "error: smoke\n" }));
+	w.play = (c) => (isTurn(c) ? "held" : c !== deployOf("test") || given() !== "v2" ? "real" : way === "while it runs" ? "held" : shut ? { code: 75, out: "closed\n" } : (put("test", fix), { code: 1, out: "error: smoke\n" }));
 	await ship(); await w.later(5 * MIN);
-	const began = () => new Date(w.now).toISOString().slice(0, 19).replace("T", " "), fix = on("v2", w.now);
+	const fix = on("v2", w.now);
 	await w.later(5 * MIN); shut = false;
 	if (way === "before the deploy") await w.later(6 * MIN);
-	else { assert.equal(await look(runs("deploy")[1]!.run), 0); put("test", fix); w.release(w.running[0]!, { code: 1 }); await w.settle(); }
-	assert.deepEqual([at(), view().hold?.why.is], [fix, "by-hand"]);
-	assert.ok(view().hold!.why.raw!.includes(`Only a commit made while v2 was deployed, from ${began()} UTC`), view().hold!.why.raw ?? "");
+	else { if (way !== "while it runs") assert.equal(await look(runs("deploy")[1]!.run), 0); put("test", fix); w.release(w.running[0]!, { code: 1 }); await w.settle(); }
+	assert.equal(at(), fix);
+	assert.deepEqual(view().hold?.why, { is: "by-hand", raw: fix.slice(0, 7), on: "v2" });
 });
 
-test("a cut that one target's deploy made counts on the next target too", async () => {
-	const cut = `v=$(git rev-parse -q --verify "cut/$SHIP_VERSION^{commit}") || { v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; }; echo "$v" > "$HOME/$SHIP_TARGET"`;
-	await open({ test: { deploy: cut, read: T.read }, prod: { deploy: cut, read: T.read, after: "test" } });
-	w.play = (c) => (c.includes("git tag") && w.ran.at(-1)!.env.SHIP_TARGET === "prod" && w.now < Date.UTC(2027, 0, 4, 10) ? { code: 75 } : "real");
-	await ship(); for (let i = 0; i < 6; i++) await w.later(16 * MIN);
-	assert.deepEqual([view("prod").now?.version, view("prod").now?.commit === view().now?.commit, view("prod").hold], ["v1", true, undefined]);
+for (const way of ["the next version", "the way back"]) test(`a fix made between the deploys of its version to two targets is no cut of it: ${way} leaves it there`, async () => {
+	await open({ test: T, prod: { ...T, after: "test" } }); await ship();
+	const back = way === "the way back"; let shut = true, later = false;
+	w.play = (c) => {
+		if (c === readOf("prod")) return !back && !later && at("prod") === commitOf("v2") ? { code: 22, out: "502\n" } : "real";
+		if (c !== deployOf("prod") || later || !["v1", "v2"].includes(given())) return "real";
+		if (given() === "v1" || shut) return { code: 75, out: "closed until the evening\n" };
+		put("prod", commitOf("v2")); return back ? { code: 1, out: "error: smoke test\n" } : { code: 0 };
+	};
+	await ship(); await w.later(2 * HOUR); const fix = on("v2", w.now); await w.later(2 * HOUR);
+	shut = false; await w.later(16 * MIN); assert.equal(at("prod"), commitOf("v2"));
+	put("prod", fix); later = true; await w.later(20 * SEC); await w.later(16 * MIN);
+	if (!back) { await ship(); await w.later(16 * MIN); }
+	assert.equal(at("prod"), fix);
+	assert.deepEqual(view("prod").hold?.why, { is: "by-hand", raw: fix.slice(0, 7), on: "v2" });
+	assert.ok(w.told.some((m) => m.text.includes(fix.slice(0, 7))));
+});
+
+for (const way of ["a deploy", "an undo"]) test(`what he puts there in his pause over a hold for other words is told first (${way})`, async () => {
+	await open({ test: T }); await ship();
+	if (way === "a deploy") put("test", "1.4.1-hotfix");
+	else w.play = (c) => (c === deployOf("test") && given() === "v2" ? (put("test", "1.4.1-hotfix"), { code: 1, out: "error\n" }) : "real");
+	await ship(); w.play = () => "real";
+	assert.match(view().hold!.why.raw!, /1\.4\.1-hotfix/);
+	await press({ act: "hold", on: "test" }); put("test", "2.0.0-other"); await w.later(30 * MIN);
+	for (let i = 0; i < 2; i++) { await go("test", "boss"); await w.settle(); }
+	assert.equal(at(), "2.0.0-other");
+	assert.ok(w.told.some((m) => m.text.includes("2.0.0-other")));
+	await go(); await w.settle();
+	assert.equal(at(), commitOf(way === "a deploy" ? "v2" : "v1"), "told, and let go");
+});
+
+for (const way of ["its commit", "its cut"]) test(`no way back goes to a version that failed there, also where the target is down meanwhile (${way})`, async () => {
+	const isDeploy = (c: string) => c.endsWith("= v1"), name = (v: string) => (way === "its cut" ? tag(v) : commitOf(v));
+	await open({ test: { deploy: `${way === "its cut" ? CUT : DEPLOY}; test "$SHIP_VERSION" = v1`, read: T.read } }); let down = false, full = true;
+	w.play = (c) => (c === readOf("test") ? (down ? { code: 22, out: "502\n" } : "real") : isDeploy(c) && full && given() === "v1" && w.state.versions.length > 1 ? { code: 0, out: "nothing done\n" } : "real");
+	await ship(); await ship(); for (let i = 0; i < 35; i++) await w.later(20 * SEC);
+	assert.deepEqual([at(), view().undoFrom], [name("v2"), "v2"]);
+	await endDeployer("blame"); full = false; down = true;
+	await ship(); await go("test", "boss"); await w.settle(); for (let i = 0; i < 6; i++) await w.later(20 * SEC);
+	assert.deepEqual([w.ran.findLast((r) => isDeploy(r.command))!.env.SHIP_VERSION, at()], ["v1", name("v1")]);
 });
 
 test("no version is called live where one stands failed", async () => {
@@ -900,8 +943,7 @@ async function lined(play: (command: string) => Play): Promise<void> {
 const isTurn = (c: string) => c.includes(" turn run "), turns = (kind: string) => w.ran.filter((r) => isTurn(r.command) && w.state.runs[r.run]?.kind === kind);
 
 /** Its turn comes: 0 where its command begins, which the fixture dates by its own clock. */
-const look = async (run: string): Promise<number> => { const code = await turnOf(run), at = join(runDir(w.home, run), BEGUN); if (!code) utimesSync(at, w.now / 1000, w.now / 1000); return code; };
-const turnOf = (run: string) => runShipLook(["look", "--id", `${basename(w.home)}/${run}`], { stateDir: w.stateDir, env: { PATH: process.env.PATH, HOME: w.dir }, err: () => {} });
+const look = (run: string) => runShipLook(["look", "--id", `${basename(w.home)}/${run}`], { stateDir: w.stateDir, env: { PATH: process.env.PATH, HOME: w.dir }, err: () => {} });
 for (const kind of ["deploy", "undo"]) test(`his pause stops ${kind} in its turn even with the server away`, async () => {
 	await open({ test: T }); await ship();
 	mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
