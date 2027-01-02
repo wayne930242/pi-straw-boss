@@ -215,7 +215,7 @@ export function wakeAway(dir: string, who: string, o: { by: string; words?: stri
 	const note = (file: string) => {
 		if (!words) return;
 		const { plain } = o, same = (m: Missed, from: string, text: string) => !m.broker && m.from === from.slice(0, 80) && m.text === text;
-		if (o.said !== undefined && plain) updateLedger(dir, file, now, l => { l.missed = l.missed.filter(m => !same(m, plain.from, plain.text) && !same(m, o.by, plain.text)); });
+		if (o.said !== undefined && plain) updateLedger(dir, file, now, l => { if (!l.parkedDelivery?.pending) l.missed = l.missed.filter(m => !same(m, plain.from, plain.text) && !same(m, o.by, plain.text)); }); // a frozen batch counts its messages (parkdelivery.ts): better one of them twice
 		if (!readLedger(dir, file, session).missed.some(m => same(m, o.by, words))) noteMissed(dir, file, now, o.by, words, o.receipt?.(), false, undefined, o.said !== undefined);
 	};
 	const red = redNow(dir, now);

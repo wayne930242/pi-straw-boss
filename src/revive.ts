@@ -389,14 +389,15 @@ function pauseLines({ byBoss: b, met = [], unread = [], unkept }: Parked, missed
 	return [`The boss had paused it since ${new Date(b.at).toISOString()} (${hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`})${b.why ? `: ${line(b.why)}` : ''}. ${met.length ? `Meanwhile, without waking you: ${met.map(m => `${said(m.what)} (${new Date(m.at).toISOString()})`).join('; ')}.` : unread.length ? '' : 'None of its waits ended meanwhile.'}`.trim(),
 		...(unread.length ? [`sb could not see whether these ended: ${unread.map(line).join(', ')}. Look where that work is done.`] : []), ...advice];
 }
-export function parkWelcome(r: DeadRow, missed: Missed[], now: number, held?: string) {
+/** `later`: his words are kept too, but go out with a later message than this one. */
+export function parkWelcome(r: DeadRow, missed: Missed[], now: number, held?: string, later = false) {
 	const park = r.record.park!, hand = park.hand && park.closed === undefined;
 	return [
 		park.closed !== undefined ? `${REOPENED}${new Date(park.closed).toISOString()}: its waits had ended and every todo was closed. ${line(park.wake ?? 'It is open again.')}`
 			: `${WELCOME}${new Date(park.byBoss?.since ?? r.record.ended!.at).toISOString()} for ${line(park.why)}. ${line(park.wake ?? OPENED)}`,
 		...(park.advice ? [line(park.advice)] : []),
 		...pauseLines(park, missed, now),
-		...(!hand ? [] : [missed.some(m => m.his) ? 'The opening itself settles none of your waits; his words below settle what they answer. Leave the other todos that wait as they are.'
+		...(!hand ? [] : [later || missed.some(m => m.his) ? `The opening itself settles none of your waits; his words ${later ? 'in the next message' : 'below'} settle what they answer. Leave the other todos that wait as they are.`
 			: `That settles none of your ${park.met?.length ? 'other ' : ''}waits: leave the todos that wait as they are. If nothing here needs you, end this turn.`]),
 		...(park.auto ? ['sb closed the idle tab by itself because every open todo waited.'] : []),
 		...(park.byHim ? ['The boss closed the tab himself while every open todo waited, so sb put it away. A turn he cut short was not finished.'] : []),

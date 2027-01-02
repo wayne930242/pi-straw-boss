@@ -10,7 +10,7 @@ import { lastParagraph, noteSaid } from "./rules/said.ts";
 export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string, mode: "quotes" | "turn-only" = "quotes", seatTime?: () => number | undefined, now: () => number = Date.now) {
 	const dir = join(state, "typed"), words = new Set<string>();
 	// One candidate per submit, not per keystroke: compaction can defer pi's input events until several more prompts have been submitted. Each event consumes just its matching candidate.
-	const submitted: string[] = [], queued: { text: string; at?: number }[] = [];
+	const submitted: string[] = [], queued: { text: string; /** Typed while this main held the seat. */ at?: number; typed: number }[] = [];
 	let file: string | undefined, off: (() => void) | undefined, generation = 0, witnessed: string | undefined;
 	const clear = () => { off?.(); off = undefined; generation++; submitted.length = queued.length = 0; file = witnessed = undefined; words.clear(); };
 	pi.on("session_shutdown", clear);
@@ -76,7 +76,7 @@ export function recordTopicInput(pi: ExtensionAPI, state: string, pane?: string,
 		if (i < 0) return;
 		const raw = submitted.splice(i, 1)[0]!;
 		witnessed = event.text;
-		if (mode === "quotes") queued.push({ text: event.text, at: seatTime?.() });
+		if (mode === "quotes") queued.push({ text: event.text, at: seatTime?.(), typed: now() });
 		if (mode === "turn-only") return;
 		noteSaid(state, ctx.sessionManager.getSessionId(), { at: now(), via: "typed", text: raw, about: asked }); // the witness of a rule (rules/said.ts): each time he says it, with what he was answering
 		if (words.has(raw)) return;

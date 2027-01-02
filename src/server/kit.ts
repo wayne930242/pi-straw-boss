@@ -124,7 +124,7 @@ export function createHeadlessKit({ client, env, cfg, log = () => {}, receiptWai
 				// A send that must be confirmed (a car slip's forward, a reply that settles one) counts only when that session took it; any other keeps the broker's mailbox, which delivers it when the session reconnects (FWD-F005).
 				if (r.confirm === true) return ((got) => settle(trace, got.status, { messageId: got.id, ...(got.code ? { code: got.code } : {}), ...(got.detail ? { detail: got.detail } : {}) }))(await confirmSend(active, matches[0]!, requestId, send, receiptWait));
 				const sent = await send();
-				if (await keepParked(kit.guiDir, active, matches[0]!.id, active.sessionId, message, sent)) return settle(trace, 'sent', { messageId: sent.id, detail: `${KEPT_FOR_HIM} call_peer with his words of this turn as quote opens it now.` });
+				if (await keepParked(kit.guiDir, active, matches[0]!.id, active.sessionId, message, sent)) return settle(trace, 'sent', { messageId: sent.id, detail: `${KEPT_FOR_HIM} call_peer with his words of this turn as quote (a tower: boss_revive_main) opens it now.` });
 				if (parked && !r.noWake && !sent.delivered && sent.reason === 'Session not found' && sent.delivery !== 'unknown') {
 					noteMissed(kit.guiDir, parked.file, Date.now(), active.sessionId, message);
 					wakeParked(kit.guiDir, to, 'A message arrived through the sb server.');

@@ -8,7 +8,7 @@ import { latestReceipt } from '../src/commandmail.ts';
 import { parkedMail } from '../src/parkmail.ts';
 import { PEER_DESCRIPTION, peerParameters } from '../src/callpeer.ts';
 import { MAIL_LIMIT } from '../src/waitparking.ts';
-import { readLedger } from '../src/revive.ts';
+import { noteMissed, readLedger } from '../src/revive.ts';
 import { parkedRoles, parkRole, recordPath, rolesDir } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { type HeadHost, headTool } from '../src/server/headtools.ts';
@@ -51,7 +51,7 @@ type Rig = ReturnType<typeof rig>;
 async function sender(w: Rig, id = 'alpha', pane = 'wA:p1', tab = 'wA:t1') {
 	const a = world.agent({ id, name: 'Alpha', pane, tab, ui: true, deps: { now: () => w.clock.now, memoryCritical: async () => w.data.critical } }), submit = a.terminalEditor();
 	await a.start(); await a.promote();
-	return { a, says: async (text: string) => { submit(text); await a.fire('input', { source: 'interactive', text }); await a.fire('before_agent_start', { messageType: 'user', prompt: text, systemPromptOptions: { sections: {} } }); } };
+	return { a, submit, says: async (text: string) => { submit(text); await a.fire('input', { source: 'interactive', text }); await a.fire('before_agent_start', { messageType: 'user', prompt: text, systemPromptOptions: { sections: {} } }); } };
 }
 const wake = async (a: Agent, of: string, quote?: string, more = {}) => ((r) => r.content.map(c => (c.type === 'text' ? c.text : '')).join(''))(await a.tool('call_peer', { to: 'main', of, message: 'Let astra prepare the next series.', ...(quote && { quote }), ...more }));
 
@@ -121,7 +121,7 @@ test('intercom to a paused main names the call that opens it', async () => {
 test('the texts a main reads before its first try name call_peer and his words', () => {
 	assert.match(PEER_DESCRIPTION, /reopens a paused main/);
 	assert.match(JSON.stringify(peerParameters()), /"description":"His words this turn: wakes it now\."/);
-	assert.match(MAIL_LIMIT, /call_peer \(to: main\).*quote/);
+	assert.match(MAIL_LIMIT, /call_peer \(to: main\).*quote \(a tower: boss_revive_main\)/);
 });
 
 test('each failed wake is told under its own id', async () => {
@@ -140,6 +140,32 @@ test('his answer to a parked question does not read as settling nothing', async 
 	const w = rig(); w.park(1, 'Build', 'wA', { boss: { need: 'Which colour', next: at + DAY } }); const { a, says } = await sender(w); await says('Use blue.');
 	await wake(a, 'Build', 'Use blue.'); await w.look();
 	assert.match(w.first[0]!.text, /his words below settle what they answer/); assert.doesNotMatch(w.first[0]!.text, /end this turn/);
+});
+
+test('words typed while the main works count from when he typed them, not from when they enter its turn', async () => {
+	const w = rig(), { id } = w.park(1, 'Build'), { a, submit } = await sender(w);
+	submit(words); await a.fire('input', { source: 'interactive', text: words });
+	w.clock.now += 120_000; holdAway(w.dir, id, {}, w.clock.now); w.clock.now += 60_000;
+	await a.fire('message_start', { message: { role: 'user', content: [{ type: 'text', text: words }] } });
+	await assert.rejects(wake(a, 'Build', words), /the boss paused it after those words/); await w.look(); assert.deepEqual(w.opened, []);
+});
+
+test('a second call with his words while the first message goes out loses nothing that is kept', async () => {
+	const w = rig(), { id, file } = w.park(1, 'Build'), { a, says } = await sender(w); await says(words);
+	await wake(a, 'Build');
+	const got: string[] = [], record = w.row(id)!;
+	await deliverPark(w.dir, { record, session: id, file, verdict: { state: 'dead', reason: 'parked' } }, async (_to, text) => {
+		if (!got.length) { noteMissed(w.dir, file, w.clock.now, 'main Other (session x)', 'The report is ready.'); await wake(a, 'Build', words); }
+		got.push(text); return { status: 'sent' };
+	}, () => w.clock.now);
+	const all = got.join('\n'); assert.match(all, /The report is ready\./); assert.ok(all.includes(words), all); assert.deepEqual(w.missed(file), []);
+});
+
+test('his answer behind eight kept messages is announced in the first one', async () => {
+	const w = rig(), { file } = w.park(1, 'Build'), { a, says } = await sender(w); await says(words);
+	for (let i = 0; i < 8; i++) noteMissed(w.dir, file, w.clock.now, 'main Other (session x)', `note ${i}`);
+	await wake(a, 'Build', words); await w.look();
+	assert.match(w.first[0]!.text, /his words in the next message settle what they answer/); assert.doesNotMatch(w.first[0]!.text, /end this turn/); assert.ok(w.first[1]!.text.includes(words));
 });
 
 test('red and memory critical: the answer without a quote says so too', async () => {

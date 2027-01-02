@@ -16,10 +16,10 @@ export function createCommandSeat({ pi, cfg, s, guiDir, me, tell }: Kit, changed
 	const seat = commandRecord(guiDir);
 	let release: (() => void) | undefined, rotating = false, asking = false;
 	const typedHere = new Map<string, number>();
-	const typed = async ({ text, at }: { text: string; at?: number }) => {
+	const typed = async ({ text, at, typed = at }: { text: string; at?: number; typed?: number }) => {
 		// The submitting editor witnessed the line while we held the seat. It only became a message now.
 		const owner = !release && at !== undefined && !s.remoteOrigin ? commandOwner(guiDir, cfg.now()) : undefined;
-		if (!owner || owner === me()) { if (text) typedHere.set(text, at ?? cfg.now()); } // also without the seat: his words to this main wake a paused one (callpeer.ts)
+		if (!owner || owner === me()) { if (text) typedHere.set(text, typed ?? cfg.now()); } // also without the seat: his words to this main wake a paused one (callpeer.ts)
 		else {
 			const mark = sending(guiDir, me(), { id: owner }, text, at!, true);
 			if (await forward(owner, text, 'command-in', mark.dlv)) mark.sent();

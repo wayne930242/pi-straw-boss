@@ -50,7 +50,7 @@ export async function deliverPark(dir: string, row: DeadRow, send: ParkSend, now
 		}
 		if (!pending) {
 			const held = heldHere(dir, now()), batch = missed.slice(0, 8);
-			pending = { text: n ? keptText(batch, now()) : parkWelcome({ ...row, record: { ...record, file } }, batch, now(), held && heldLine(holderName(held))), count: batch.length };
+			pending = { text: n ? keptText(batch, now()) : parkWelcome({ ...row, record: { ...record, file } }, batch, now(), held && heldLine(holderName(held)), missed.slice(batch.length).some(m => m.his)), count: batch.length };
 			updateLedger(dir, file, now(), ledger => { ledger.parkedDelivery = { since, opened, batches: n, pending, ...(ends && { ends }) }; });
 		}
 		const { text, count } = pending;
