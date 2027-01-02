@@ -514,7 +514,7 @@ The same words everywhere: 等合併, 合併中, 已合併, 部署中, 已上線
 ```
 
 - A press on an entry opens its owner's conversation; one on a version its entries; one on 退回 the reason with the end of the log.
-- A target that waits for another says 等 test; one that needs his yes says 等你：第一次部署, 等你：指令改了 or 等你：不再詢問, and opens the card: the whole commands, then the button 可以上線. The row itself has no button, as it cuts a long command. One whose command answered 75 says 現在不行 / Not now, with that command's last line. An `unchecked` version says 重測中 / Being tested again.
+- A target that waits for another says 等 test; one that needs his yes says 等你：第一次部署, 等你：指令改了 or 等你：不再詢問, and opens the card: the whole commands, then the button 可以上線. The row itself has no button, as it cuts a long command. One whose command answered 75 says 現在不行 / Not now, with that command's last line. An `unchecked` version says 重測中 / Being tested again until a later one passes.
 - His buttons: 暫停 and 繼續 on a target or the lane, 現在就排計畫, 可以上線, and the card itself. They do what the commands do. 暫停 on the lane lets a running join end and starts no new one. Where nobody could be told, the card also has 開一個 agent, which does what ＋ in the list does.
 - **Reasons in plain words.** `why` of the reader, joiner and deployer is one line in the boss's language, without file names. Where no model was asked (one entry, a red gate), the row says the step, 測試沒過, and the first line of the log that names a failure.
 - `ShipView` also carries what the frames show: since when, who was told and what comes next for a stop or hold; the steps of a join and of a plan with their times; per version the targets that have it; the version an entry went live inside; the owner's session; the last lines of a log; when the view was read.

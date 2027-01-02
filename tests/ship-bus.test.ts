@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ShipEvent } from "../src/ship/events.ts";
+import { foldAll } from "../src/ship/fold.ts";
+import { viewOf } from "../src/ship/view.ts";
 import { type Act, commit, git, HOUR, MIN, type Play, ShipWorld, type Tab, type WorldOptions } from "./ship-world.ts";
 
 // Several entries in one join (docs/specs/2027-01-01-ship-registry.md, "Who gets on", "One join", "The read", "Red"): who leaves together, what the reader and the joiner may do, and who gets off. The agents are played, git is real.
@@ -553,6 +555,9 @@ test("one of several that somebody merged by hand: the others wait again, and th
 	await w.call({ do: "go", role: "boss" });
 	await w.settle();
 	assert.deepEqual(w.state.versions.map((v) => [v.places.map((p) => p.place), v.unchecked]), [[[1], true], [[], undefined], [[2], undefined]]);
+	// The list says "being tested again" of it until the base has passed, and no longer.
+	const shown = (events: readonly ShipEvent[]) => viewOf(foldAll(events), { id: "web-00000000", name: "web", now: 0, nameOf: () => undefined }).versions.map((v) => [v.id, v.unchecked]), passed = w.events.findLastIndex((e) => e.ev === "merged" && !e.entries.length);
+	assert.deepEqual([shown(w.events.slice(0, passed)), shown(w.events).at(-1)], [[["v1", true]], ["v1", undefined]]);
 });
 
 test("what somebody merged by hand lands together, and each owner hears of his own fault", async () => {

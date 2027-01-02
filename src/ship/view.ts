@@ -29,7 +29,8 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 		...(guarding.has(e.id) ? { guarding: true as const } : {}), ...(e.why ? { why: e.why } : {}), ...(e.run ? { run: e.run } : {}),
 		...(e.left ? { left: { others: e.left.others, ...(e.left.version ? { version: e.left.version } : {}) } } : {}), ...(e.version ? { version: e.version } : {}),
 	});
-	const versions = s.versions.slice(-VERSIONS).reverse().map((v): ShipVersionView => ({ id: v.version, name: v.version, at: v.at, entries: v.places.map((p) => ({ ...p, title: line(p.title, TITLE) })), live: [], ...(v.entries.some((id) => s.entries[id]?.alone) ? { alone: true as const } : {}), ...(v.unchecked ? { unchecked: true as const } : {}), ...(v.noTests ? { noTests: true as const } : {}), ...(v.greenAfterRerun ? { greenAfterRerun: true as const } : {}) }));
+	const passed = s.versions.findLast((v) => !v.unchecked)?.n ?? 0; // a later version that passed holds the earlier ones: none of them is tested again
+	const versions = s.versions.slice(-VERSIONS).reverse().map((v): ShipVersionView => ({ id: v.version, name: v.version, at: v.at, entries: v.places.map((p) => ({ ...p, title: line(p.title, TITLE) })), live: [], ...(v.entries.some((id) => s.entries[id]?.alone) ? { alone: true as const } : {}), ...(v.unchecked && v.n > passed ? { unchecked: true as const } : {}), ...(v.noTests ? { noTests: true as const } : {}), ...(v.greenAfterRerun ? { greenAfterRerun: true as const } : {}) }));
 	const targets = Object.entries(s.settings?.targets ?? {}), hold = s.holds.lane ?? (s.settings ? undefined : s.holds.settings), j = s.join, round = j?.rounds.at(-1);
 	const agents = Object.values(s.runs).filter(isTab).filter((r) => r.of === j?.id).map((r) => agent(tabSession(r), r.kind === "read" ? "reader" : r.kind, `${r.kind === "read" ? "reader" : r.kind} ${j!.version}`));
 	const found = s.settings ? { gate: s.settings.gate, targets: targets.map(([key]) => key) } : s.found ?? { gate: [], targets: [] };
