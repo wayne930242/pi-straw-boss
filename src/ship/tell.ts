@@ -91,7 +91,8 @@ export function createTell(d: PartDeps): Part {
 		else if (lead && lead.session !== heir?.session && await send(lead, body, o)) return told(lead, "lead");
 		const tower = d.tower(body, `ship:${d.id}:${o.n}${o.entry ? `:${o.entry}` : ""}`, owner?.workspace);
 		if (tower) return told(tower, "tower");
-		const one = (stop || o.is === "undo") && (await each(Object.values(s.entries).filter((e) => e.state === "ready" || (o.on && e.version === (o.version ?? place(s, o.on).tries?.version ?? place(s, o.on).failed.at(-1)?.version))).map((e) => e.owner.session), body, o) ?? last);
+		const target = o.on && s.targets?.[o.on], version = o.version ?? (target && (target.tries?.version ?? target.failed.at(-1)?.version));
+		const one = (stop || o.is === "undo") && (await each(Object.values(s.entries).filter((e) => e.state === "ready" || (version && e.version === version)).map((e) => e.owner.session), body, o) ?? last);
 		if (one) told(one, "owner");
 	}
 	return { tells: true, async tick(state) { for (const o of state.owed) await tell(o, d.store.state); } };

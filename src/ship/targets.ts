@@ -44,6 +44,7 @@ export interface Place {
 	/** Reads that broke off one after another. */ blind: number;
 	/** The last read since a command changed the target. `n`: the event it began with. `said`: it ended well and named no commit git knows. `failed`: how many failed one after another. */ read?: Reading & { n: number; at: number; ok: boolean };
 	/** One explicit go, until a command starts or a read names a commit. */ over?: true;
+	/** A read already in flight when the target resumed is too old, even if it ends later. */ resumed?: number;
 	/** Awake time a target that something else deploys to is behind. */ behind: number;
 	/** Its command said "not now", and nothing else since. */ notNow?: { since: number; at: number; line: string; run: string; kind: Run["kind"] };
 	tries?: Try;
@@ -75,7 +76,7 @@ export const ended = (e: Entry): boolean => e.state === "merged" && e.done !== u
 export const onTarget = (r: Pick<Run, "kind">): boolean => r.kind === "deploy" || r.kind === "undo" || r.kind === "readback";
 export const targetRuns = (s: State, target: string): Run[] => Object.values(s.runs).filter((r) => r.of === target && !r.end && onTarget(r));
 /** A try that may still bring this version, not one that is being undone. */
-export const shipping = (s: State, version: string): boolean => Object.entries(targetsOf(s)).some(([k, t]) => isFirst(t) && ((x) => x !== undefined && x.undo === undefined && rank(x.version) >= rank(version))(place(s, k).tries) && !isLive(s, k, version));
+export const shipping = (s: State, version: string): boolean => Object.entries(targetsOf(s)).some(([k, t]) => isFirst(t) && ((x) => x !== undefined && !undoFrom(s, x) && rank(x.version) >= rank(version))(place(s, k).tries) && !isLive(s, k, version));
 
 /** The versions behind `since` up to `to`, oldest first. */
 export const between = (s: State, since: string | undefined, to: string): Version[] => s.versions.filter((v) => rank(v.version) > rank(since) && rank(v.version) <= rank(to));
@@ -112,7 +113,7 @@ export function foldTargets(s: State, e: ShipEvent): void {
 		case "end": return finished(s, e, put);
 		case "running": {
 			// What is read while sb goes back is told only once it is what sb went back to, and what is left of a failed deploy comes without `upto` of its own (deploy.ts), so a broken version that still answers is never live.
-			const p = place(s, e.target), up = rank(e.upto) > rank(p.upto), on = up && (p.tries ? covers(e, p.tries.version) : rank(e.upto) >= rank(p.lost?.version)), kept = p.since.filter((x) => covers(e, x.upto)), ran: Ran = { commit: e.commit, ...(e.version ? { version: e.version } : {}) }, own = s.versions.find((v) => v.version === e.version);
+			const p = place(s, e.target), up = rank(e.upto) > rank(p.upto), on = up && (p.tries ? covers(e, p.tries.version) : (!p.lost || covers(e, p.lost.version)) && rank(e.upto) >= rank(p.failed.at(-1)?.version)), kept = p.since.filter((x) => covers(e, x.upto)), ran: Ran = { commit: e.commit, ...(e.version ? { version: e.version } : {}) }, own = s.versions.find((v) => v.version === e.version);
 			put(e.target, {
 				...(!p.tries && !p.lost && rank(e.upto) < rank(p.upto) ? { reverted: true as const } : {}),
 				now: { ...ran, ...(e.foreign ? { foreign: true } : {}), ...(e.failed ? { failed: e.failed } : {}), at: p.now?.commit === e.commit ? p.now.at : e.at }, since: [...kept, ...(e.upto && rank(e.upto) > rank(kept.at(-1)?.upto) ? [{ upto: e.upto, at: e.at, ...(e.missing ? { missing: e.missing } : {}) }] : [])].slice(-KEPT),
@@ -135,8 +136,8 @@ export function foldTargets(s: State, e: ShipEvent): void {
 		case "hold": if (e.by !== "boss" && s.targets?.[e.on]) put(e.on, {}, "look"); return;
 		case "go": // what only lifted his pause over another stop, or what sb lifts itself, begins nothing anew
 			if (!s.holds[e.on] && s.targets?.[e.on]) {
-				if (e.by !== "sb") put(e.on, { row: [], blind: 0, behind: 0, over: true }, "bar", "look", "lost", "again", "notNow", "read", "reverted");
-				else if (place(s, e.on).tries) put(e.on, {}, "read");
+				if (e.by !== "sb") put(e.on, { row: [], blind: 0, behind: 0, over: true, resumed: e.n }, "bar", "look", "lost", "again", "notNow", "read", "reverted");
+				else if (place(s, e.on).tries) put(e.on, { resumed: e.n }, "read");
 			}
 			return;
 		case "merged": break;

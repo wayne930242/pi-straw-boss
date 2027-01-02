@@ -76,6 +76,7 @@ export function createDeploys(d: PartDeps): Part {
 		const seen = r.kind === "readback" && result === "ok" ? await seenIn(root(), store.dir, r.run, () => fetch(0)) : {};
 		if (seen.said !== undefined) [result, line] = ["red", seen.said];
 		const then = seen.commit ? await runs(key, seen.commit) : [];
+		if (r.kind === "readback" && r.n < (place(st(), key).resumed ?? 0)) return add({ ev: "end", run: r.run, result: "stopped" });
 		add({ ev: "end", run: r.run, result, ...(seen.commit ? { commit: seen.commit } : {}), ...(r.kind === "deploy" && exit ? { ended: exit.at } : {}), ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
 	}
 	/** What a commit that was read says: what it stands for, and what follows from it. */

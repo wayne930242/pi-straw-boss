@@ -43,8 +43,8 @@ export async function runShipLook(argv: string[], io: Pick<ExecIo, "stateDir" | 
 		const { status } = (() => { try { return spawnSync("/bin/sh", ["-c", read], { cwd: c.cwd, env: { ...io.env, SHIP_VERSION: version, SHIP_PREVIOUS: "" }, stdio: ["ignore", out, out], timeout: READ_MS }); } finally { closeSync(out); } })();
 		answer = status === 0 ? { ...await seenIn(before.root!, dir, own), failed: 0 } : { failed: status === 75 ? 0 : (saw?.failed ?? 0) + 1 };
 	}
-	const s = readState(dir), r = s.runs[run], x = place(s, key).tries;
-	if (!r || r.end || !x || (x.undo ?? x.run) !== run) return not("the run has ended");
+	const s = readState(dir), r = s.runs[run], p = place(s, key), x = p.tries;
+	if (!r || r.end || !x || (x.undo ?? x.run) !== run || r.n < (p.resumed ?? 0)) return not("the run has ended");
 	const choice = await decide(s, key, answer, x.undo ? x : undefined, c.turn);
 	if (readState(dir).n !== s.n || (r.kind === "undo" ? choice.is !== "undo" || choice.head !== r.head : choice.is !== "deploy" || choice.next.commit !== r.head)) return not(`what runs on ${key} is no longer what was read before the wait, or the target is held`);
 	writeFileSync(join(at, BEGUN), "", { mode: 0o600 });

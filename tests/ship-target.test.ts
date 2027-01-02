@@ -165,6 +165,22 @@ test("if a running deploy fails under his pause, he hears why nothing went back"
 	assert.deepEqual([view().hold?.why.is, runs("undo").length, at()], ["by-hand", 0, fix]);
 });
 
+for (const back of [false, true]) test(`a read begun before go cannot start ${back ? "an undo" : "a deploy"}`, async () => {
+	await open({ test: T }); await ship();
+	let hold = !back;
+	w.play = (c) => {
+		if (back && c === deployOf("test") && given() === "v2") {
+			put("test", w.ran.at(-1)!.head); hold = true; return { code: 1 };
+		}
+		return c === readOf("test") && hold ? "held" : "real";
+	};
+	await ship();
+	const old = at()!, fix = hotfix("v1");
+	await press({ act: "hold", on: "test" }); put("test", fix); await go("test", "boss");
+	w.play = () => "real"; w.release(readOf("test"), { code: 0, out: old }); await w.settle();
+	assert.deepEqual([at(), view().hold?.why.is, runs("undo").length], [fix, "by-hand", 0]);
+});
+
 test("a pause stops an undo, names the failed version in the reply and list, and go reads again", async () => {
 	await open({ test: T }); await ship();
 	w.play = (c) => c !== deployOf("test") ? "real" : given() === "v2" ? (put("test", w.ran.at(-1)!.head), { code: 1 }) : { code: 75 };
@@ -345,8 +361,10 @@ test("an alone version goes by itself, is not undone, and its repair ships in on
 	assert.deepEqual([deploys().at(-1), at()], ["v6", commitOf("v6")]);
 });
 
+/** Date the cut by the fixture clock, not the computer's date. */
+const makeCut = 'GIT_COMMITTER_DATE=2027-01-04T09:00:00Z git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"';
 test("a stable cut stands for its version, and the way back finds the same one", async () => {
-	const cut = `v=$(git -C "$SHIP_ROOT" rev-parse "cut/$SHIP_VERSION" 2>/dev/null) || { v=$(git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"); git tag "cut/$SHIP_VERSION" "$v"; v=$(git rev-parse "cut/$SHIP_VERSION"); }; echo "$v" > "$HOME/test"`;
+	const cut = `v=$(git -C "$SHIP_ROOT" rev-parse "cut/$SHIP_VERSION" 2>/dev/null) || { v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; v=$(git rev-parse "cut/$SHIP_VERSION"); }; echo "$v" > "$HOME/test"`;
 	await open({ test: { deploy: cut, read: READ } });
 	await ship();
 	const first = at();
@@ -358,7 +376,7 @@ test("a stable cut stands for its version, and the way back finds the same one",
 });
 
 test("a deploy with a stable cut that broke off and came through stands for its version", async () => {
-	const cut = `v=$(git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"); git tag "cut/$SHIP_VERSION" "$v"; echo "$v" > "$HOME/test"`;
+	const cut = `v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; echo "$v" > "$HOME/test"`;
 	await open({ test: { deploy: cut, read: READ } });
 	await ship();
 	w.play = (c) => { if (c !== cut) return "real"; const { cwd, env } = w.ran.at(-1)!; execFileSync("sh", ["-c", cut], { cwd, env: { ...process.env, ...env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example" } }); return "lost"; };
@@ -812,6 +830,8 @@ test("after `off` what is merged still goes to its target, and he can pause that
 	assert.deepEqual([at(), deploys().length], [undefined, 1]);
 	await w.call({ do: "go", role: "boss", on: "test" });
 	await w.settle();
+	assert.equal(at(), undefined, "the failed read during the pause is no proof after go");
+	await w.later(20 * SEC);
 	assert.equal(at(), commitOf("v1"));
 });
 
