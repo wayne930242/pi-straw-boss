@@ -32,10 +32,16 @@
 html[data-mode="ade"] .ade-find:has(> .loan) { flex-wrap: wrap; row-gap: 0; }
 html[data-mode="ade"] .ade-find > .loan { flex: 1 0 100%; margin: 6px 0 -6px; contain: inline-size; }
 .ade-find .loan-go { padding-left: 16px; }
+/* «可能沒收好» fills the line of a list this narrow: the time stands under it, after what still runs. */
+.ade-find .loan[data-state="early"] .loan-words { grid-column: 2 / -1; }
+.ade-find .loan[data-state="early"] :is(.loan-time, .loan-left) { grid-area: 2 / 2; }
+.ade-find .loan[data-state="early"] .loan-time:has(+ .loan-left:not(:empty)) { grid-column: 3; }
+@media (max-width: 908px) { .ade-find .loan-go { padding-inline: 8px 2px; } } /* the narrower list (--ade-lw in ade.css) */
 
 /* Dashboard's header, beside the map's tab. */
 #hud > .loan { flex: 1 1 14rem; max-width: max-content; margin-left: 8px; }
 #hud .loan-time { margin-left: 8px; }
+#hud:has(> .loan) > .link { margin-right: 0; } /* its free room goes to the line, so the settings stay in the row */
 #hud .loan-done, #zen .loan-done { display: none; }
 
 /* Zen: one quiet line under the strip, in Zen's own colours, said as one sentence. A card or a companion's log has the page to itself, but for the line he came for from the phone's notice: that one has a band of its own over the card. */

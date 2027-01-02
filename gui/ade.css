@@ -111,6 +111,7 @@ html[data-mode="ade"] .ade-foot > .ade-pop { inset: auto; margin: 0; }
 html[data-mode="ade"] .ade-pop .alert-row { display: block; }
 html[data-mode="ade"] .ade-pop .ade-set, html[data-mode="ade"] .ade-pop .alert-row > button:not([hidden]) { display: block; box-sizing: border-box; width: 100%; min-height: 32px; margin: 0; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--text); font: 13px/32px var(--sans); letter-spacing: normal; text-align: left; text-transform: none; white-space: nowrap; cursor: pointer; }
 html[data-mode="ade"] .ade-pop :is(.ade-set, .alert-row > button:not([hidden])):is(:hover, :focus-visible) { background: var(--ade-hover); }
+html[data-mode="ade"] .ade-foot .alert-row > button:not([hidden]) { max-width: 240px; padding-block: 6px; line-height: 20px; white-space: normal; } /* a request to pair is a whole sentence */
 html[data-mode="ade"] :is(.ade-list, .ade-sheet) .alert-row .tog::before { content: none; }
 html[data-mode="ade"] :is(.ade-list, .ade-sheet) .alert-row .link-ade { display: inline; }
 html[data-mode="ade"] .link-ade > b { font-weight: inherit; }
