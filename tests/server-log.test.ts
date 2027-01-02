@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { createLog, logSize, readFrom, tailLog } from "../src/server/log.ts";
+import { logPick } from "../src/server/logpick.ts";
 
 // docs/specs/2026-10-26-sb-backend.md, Seeing and restarting the server: server.log, rotated at 5 MB with three kept, events and facts only, no message text or secrets.
 
@@ -55,6 +56,26 @@ test("tailLog gives the last lines, reaching into the rotated files when the cur
 	assert.deepEqual(tailLog(file, 4), ["z", "a", "b", "c"]);
 	assert.deepEqual(tailLog(file, 200), ["x", "y", "z", "a", "b", "c"]);
 	assert.deepEqual(tailLog(join(root, "none.log"), 5), []);
+});
+
+test("the log of one session, or since a time: filtered before the line limit, also in the rotated files", () => {
+	const mine = "01a2b3c4-0000-7000-8000-000000000001", other = "01a2ffff-0000-7000-8000-000000000002", at = (min: number) => new Date(T + min * 60_000).toISOString();
+	const first = `${at(0)} main-put-away session=${mine} by=quit`, told = `${at(10)} run-start to=${mine}`, asked = `${at(20)} restart by="session \\"lead\\" (01a2b3c4)"`;
+	writeFileSync(`${file}.1`, `${first}\n${at(1)} turn-ended id=c3edaed1\n`);
+	writeFileSync(file, `${told}\n${asked}\n${Array.from({ length: 300 }, () => `${at(21)} main-put-away session=${other}\n`).join("")}`);
+	const now = T + 30 * 60_000, read = (args: object, lines = 200) => tailLog(file, lines, undefined, logPick(args, now));
+	assert.deepEqual(read({ session: "01A2B3C4" }), [first, told, asked]); assert.deepEqual(read({ session: mine }, 1), [asked], "a line that has only its first 8 characters");
+	assert.deepEqual(read({ session: "01a2b3c4", since: "25m" }), [told, asked]); assert.deepEqual(read({ session: "01a2b3c4", since: at(15) }), [asked]);
+	assert.equal(read({ since: "25m" }).length, 200); assert.equal(read({}).length, 200);
+	assert.throws(() => logPick({ session: "01a2" }, now), /8 or more/); assert.throws(() => logPick({ since: "soon" }, now), /ISO time, or a span/);
+});
+
+test("a full session id finds the lines that have only its first 8 characters, also inside a list", () => {
+	const mine = "01a2b3c4-0000-7000-8000-000000000001", at = new Date(T).toISOString();
+	const lines = [`${at} wait-told-not of=01a2b3c4 error=x`, `${at} turn to=01a2ffff,01a2b3c4`, `${at} turn to="01a2ffff-0000, ${mine}"`], not = [`${at} turn to=01a2b3c4-0000-7000-8000-000000000009`, `${at} turn to=01a2b3c4d`];
+	writeFileSync(file, `${[...lines, ...not].join("\n")}\n`);
+	assert.deepEqual(tailLog(file, 200, undefined, logPick({ session: mine }, T)), lines);
+	assert.equal(tailLog(file, 200, undefined, logPick({ session: "01a2b3c4" }, T)).length, 5);
 });
 
 test("tailLog of a big file reads from the end and cuts no line in two", () => {

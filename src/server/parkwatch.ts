@@ -8,7 +8,7 @@ import { missingPlace, type PlaceSnapshot } from '../queued.ts';
 import { confirmSend } from './confirmsend.ts';
 import type { IntercomLike } from './kit.ts';
 import type { CarFile } from '../train/cars.ts';
-import { ADVICE, ASKED_IN_WAIT, BOSS, BY_HAND, DAY, type Check, IN_BROKER, mayWake, meet, type Parked, putAway, ROOM_MS, standing, wakeWords } from '../waitparking.ts';
+import { ADVICE, ASKED_IN_WAIT, BOSS, BY_HAND, type Check, CHECKS_MS, IN_BROKER, mayWake, meet, type Parked, putAway, ROOM_MS, standing, wakeWords } from '../waitparking.ts';
 import { endText, type Fact, type TodoFate, parkResolver } from './waitresolve.ts';
 
 /** A queued envelope is no receipt. The same id lets intercom deduplicate a replay after a server restart. */
@@ -192,7 +192,7 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 				if (!wake && ownMail(readLedger(dir, file, session).missed).some(m => m.at >= since)) wake = 'A message arrived.';
 				const answer = !wake && host.answered(workspace, session, since, p.boss?.card);
 				if (answer) wake = typeof answer === 'string' ? answer : 'A wait card was answered.';
-				if (!wake && p.check && now >= since + 7 * DAY) wake = 'Still waiting after seven days of checks.';
+				if (!wake && p.check && now >= since + CHECKS_MS) wake = 'Still waiting after seven days of checks.';
 				if (!p.ends && !p.hand && p.links.length) { // whatever wakes it, its links that ended are part of the one wake
 					resolve ??= parkResolver(dir, now, host.cars?.() ?? [], host.todoFate);
 					const over: string[] = [];

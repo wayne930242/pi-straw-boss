@@ -7,6 +7,7 @@ import { sheet } from "./backstack.ts";
 import { draftBox, wentOff } from "./composer.ts";
 import { copyText } from "./copy.ts";
 import { h, hc, type Kid, put, tap } from "./dom.ts";
+import { noun } from "./nouns.ts";
 import { pauseRefusal } from "./pauserefusal.ts";
 import { cut, longWords, markOf, pauseLine } from "./pausewords.ts";
 import { type Answer, post } from "./post.ts";
@@ -44,14 +45,16 @@ function swap(host: HTMLElement, kids: (Node | string)[], or?: HTMLElement | nul
 	if (mine !== undefined) ((mine && host.querySelector<HTMLElement>(`.${mine.split(" ")[0]}`)) || or)?.focus({ preventScroll: true });
 }
 /** The link of one met, in the words of its state; else sb's own words. */
-function metWords({ what, name }: PauseMet): string {
+export function metWords({ what, name }: PauseMet): string {
 	if (what === "time") return m.pu_met_time();
 	if (what === "message") return m.pu_met_message();
 	if (what === "answer") return m.pu_met_answer();
 	const [, link, state] = /^(\S+) (landed|dropped|returned|ambiguous)$/.exec(what) ?? [];
-	const of = { name: cut(name ?? link ?? "") };
+	const of = { name: link?.startsWith("train:") ? `${noun("role_train")} ${link.slice(6)}` : cut(name ?? link ?? "") };
 	return state === "landed" ? m.pu_met_landed(of) : state === "dropped" ? m.pu_met_dropped(of) : state === "returned" ? m.pu_met_returned(of) : state ? m.pu_met_ambiguous(of) : cut(what);
 }
+/** One wait of the opened one: what is to be done, or whose result nothing here names. */
+export const waitWords = ({ link, name, unnamed }: NonNullable<AwayLook["waitsFor"]>[number]) => ((of) => (unnamed ? m.pu_item_unnamed(of) : link.startsWith("train:") ? m.pu_item_train(of) : m.pu_item(of)))({ what: cut(name ?? link) });
 /** The times he can pick without typing one, those still ahead. */
 function times(at: number): [number, string][] {
 	const day = (plus: number, hour: number) => { const t = new Date(at); t.setDate(t.getDate() + plus); return t.setHours(hour, 0, 0, 0); };
@@ -180,7 +183,7 @@ export function mountPaused({ shut, talk: toTalk, post: send = post, now = Date.
 		state.toggleAttribute("data-long", r.state === "long");
 		state.toggleAttribute("data-hollow", Boolean(r.hold?.stopping));
 		// What the work itself waits for: under his pause that is what it was waiting for.
-		const on = l?.waitsFor?.map((w) => m.pu_item({ what: cut(w.name ?? w.link) })) ?? [], waits = on.length ? on : [cut(r.why)], latest = m.pu_latest({ time: whenOf(r.hold ? r.hold.due : r.until, at) });
+		const on = [...new Set(l?.waitsFor?.map(waitWords))], waits = on.length ? on : [cut(r.why)], latest = m.pu_latest({ time: whenOf(r.hold ? r.hold.due : (r.condition?.until ?? r.until), at) });
 		const met = [...new Map((l?.hold?.met ?? r.hold?.met ?? []).map((x) => [x.what, x])).values()];
 		const card = hc("section", "pz-card", h("h4", null, r.hold ? m.pu_was() : m.pu_is()), ...waits.map((words) => mark(r.condition?.by === "time" && !r.hold ? "wake" : "wait", h("span", null, words), h("small", null, latest))),
 			met.length ? h("h4", null, m.pu_met()) : null, ...met.map((x) => mark("done", h("span", null, metWords(x)), h("small", null, whenOf(x.at, at)))));

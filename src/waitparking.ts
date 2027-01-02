@@ -193,15 +193,27 @@ function unanswered(branch: readonly unknown[], automatic: boolean) {
 	}
 	return false;
 }
-/** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. A todo that names this session's own loop waits for that loop's minute, and one blocked by another open todo waits as that one does; todos that only block each other wait for nothing. */
-export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }, loops?: LoopWaits, queue?: { place?: string; places?: ParkPlace[]; todos: ReadonlySet<number | string> }) {
+/** A bare date is not evidence of what must happen. Only a validated check can cover an unmarked dated wait. A todo that names this session's own loop waits for that loop's minute, and one blocked by another open todo waits as that one does; todos that only block each other wait for nothing.
+ * A link to an open todo of this same list (`self`: whose it is) is such an order inside it, and no wait of the tab: what that todo waits for is on the list itself. */
+export function waiting(tasks: readonly Row[], now: number, checked = false, boss?: { todo?: number }, loops?: LoopWaits, queue?: { place?: string; places?: ParkPlace[]; todos: ReadonlySet<number | string> }, self?: string) {
 	const place = queue?.place;
 	const open = tasks.filter(t => t.status !== 'completed' && t.status !== 'deleted'), ids = new Set(open.map(t => t.id));
 	const links = new Set<string>(), keep: string[] = [], unclear: number[] = [], ready: number[] = [];
-	const blockers = (t: Row) => (object(t.metadata) ? t.metadata.waitsOn ?? t.metadata.until : undefined) == null && Array.isArray(t.blockedBy) ? t.blockedBy.filter(id => ids.has(id)) : [];
+	/** The number of the open todo of this list that a link names. */
+	const inside = (link: string) => {
+		const [ref, n] = link.startsWith('todo:') ? link.slice(5).split('#') : [];
+		return n ? (self?.startsWith(ref!) && ids.has(Number(n)) ? Number(n) : undefined) : ref && open.find(t => t.uid === ref)?.id;
+	};
+	const blockers = (t: Row): number[] => {
+		const meta = object(t.metadata) ? t.metadata : {};
+		if (meta.until != null || meta.sb) return [];
+		if (meta.waitsOn == null) return Array.isArray(t.blockedBy) ? t.blockedBy.filter(id => ids.has(id)) : [];
+		const parsed = parseLinks(meta.waitsOn), on = object(parsed) ? parsed.links.map(inside) : [];
+		return on.every(id => typeof id === 'number') ? on : [];
+	};
 	const led = new Set(open.filter(t => !blockers(t).length).map(t => t.id)); // those whose blockers lead to a todo that is not blocked
 	for (let n = -1; n !== led.size;) { n = led.size; for (const t of open) if (blockers(t).some(id => led.has(id))) led.add(t.id); }
-	let earliest = Infinity, first = open[0];
+	let earliest = Infinity, first = open.find(t => !blockers(t).length) ?? open[0];
 	const ends = (at: number, t?: Row) => { if (at < earliest) { earliest = at; if (t) first = t; } };
 	for (const t of open) {
 		const meta = object(t.metadata) ? t.metadata : {}, on = meta.waitsOn, until = untilOf(meta.until), parsed = parseLinks(on);
@@ -211,7 +223,7 @@ export function waiting(tasks: readonly Row[], now: number, checked = false, bos
 		if (on == null && meta.until == null && !meta.sb && (queue?.todos.has(t.id) || t.uid && queue?.todos.has(t.uid))) continue;
 		if (until !== undefined && until <= now || on == null && meta.until == null) ready.push(t.id);
 		else if (meta.sb || meta.until != null && until === undefined || parsed === 'invalid' || !parsed && !timer && !delegated && loop === undefined && !(checked && on == null)) (keep.push(`#${t.id} ${t.subject.slice(0, 80)}`), unclear.push(t.id));
-		else if (parsed) for (const link of parsed.links) links.add(link);
+		else if (parsed) for (const link of parsed.links) if (!inside(link)) links.add(link);
 		if (until !== undefined) ends(until, t);
 		if (loop !== undefined) ends(loop - LOOP_EARLY, t);
 	}
@@ -229,6 +241,7 @@ function toWrite(rows: readonly Row[]) {
 		const meta = object(t.metadata) ? t.metadata : {}, on = typeof meta.waitsOn === 'string' ? meta.waitsOn.trim() : meta.waitsOn;
 		const text = on == null && meta.until == null ? 'they only block each other: give one its waitsOn'
 			: meta.until != null && untilOf(meta.until) === undefined ? 'write until as an ISO time'
+			: !meta.sb && object(parseLinks(on)) ? 'they only wait for each other: give one a wait outside this list'
 			: on === 'timer' ? 'waits on timer: write its until, an ISO time'
 			: typeof on === 'string' && /^loop:\S+$/.test(on) ? 'no loop of yours fires for it: write the loop:<uuid> that LoopList shows'
 			: '';
@@ -237,6 +250,8 @@ function toWrite(rows: readonly Row[]) {
 	const sure = [...each].filter(([text]) => text).map(([text, ids]) => `${ids.map(id => `#${id}`).join(', ')}: ${text}.`);
 	return [...sure, ...(each.has('') ? ['A direct CLI or broker reply cannot wake you. On a delegated box a timer must be within 24 h.'] : [])].join(' ');
 }
+/** A tab that checks for itself wakes after so long at the latest, whatever its date. */
+export const CHECKS_MS = 7 * DAY;
 /** What brings it back by itself: under his pause only his time, else the work's own waits. None: it waits for him. Every list, word and count reads this, never `until`. */
 export interface Condition { until: number; links?: string[]; places?: ParkPlace[]; check?: Check; boss?: BossWait }
 export const conditionOf = (p: Parked): Condition | undefined => !p.byBoss ? { until: p.until, links: p.links, places: p.places, check: p.check, boss: p.boss } : p.byBoss.until ? { until: p.byBoss.until } : undefined;

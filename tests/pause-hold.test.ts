@@ -353,7 +353,7 @@ test('the rows have the fields of the samples that the page is drawn from', asyn
 	const held = async (w: PauseRig) => { pause(w); await w.look(); };
 	assert.deepEqual(shape(await row({}, held)), shape(s.his)); assert.deepEqual(shape(await row({}, w => pause(w))), shape(s.stopping));
 	const timed = await row({}, async w => { pause(w, { until: w.at + 2 * HOUR, why: 'later' }); await w.look(); }); assert.deepEqual([shape(timed), shape(timed.hold!)], [shape(s.timed), shape(s.timed.hold!)]);
-	const linked = await row({ links: [link] }, () => {}); assert.deepEqual([shape(linked), linked.condition?.by, linked.condition?.on], [shape(s.link), 'work', [link]]);
+	const linked = await row({ links: [link] }, () => {}); assert.deepEqual([shape(linked), linked.condition?.by, linked.condition?.on], [shape(s.link), 'work', undefined], 'nothing names the link: the why stands for it, never a bare uid');
 	const clock = await row({ auto: undefined }, () => {}); assert.deepEqual([shape(clock), clock.condition?.by, clock.by], [shape(s.clock), 'time', 'main']);
 	assert.deepEqual(shape(await row({}, async w => { await held(w); w.data.fail = true; resume(w); await w.look(); await w.look(); })), shape(s.failed));
 	const waking = await row({}, async w => { await held(w); resume(w); }); assert.deepEqual([shape(waking), waking.status], [shape(s.waking), 'wake']);

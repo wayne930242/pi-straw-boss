@@ -5,7 +5,7 @@ import {
 	type Ctx, decide, describe, ensure, heldText, lockWaitFor, makeCtx, probe, restart, RESTART_EVERY_MS, passGate, ServerError, stop, trusted, unreachableText,
 } from "./server/client.ts";
 import { type Patience, patience } from "./server/hellopatience.ts";
-import { tailLog } from "./server/log.ts";
+import { type LogPick, tailLog } from "./server/log.ts";
 import { setNote } from "./server/winprep.ts";
 import { fileOf, slotOf } from "./server/record.ts";
 import { newer } from "./semver.ts";
@@ -161,11 +161,11 @@ export function createServerLook({ pi, cfg, s, guiDir, me, tell }: Kit, deps: Se
 			return describe(ctxFor());
 		},
 		/** `boss_server logs`: the last lines of the server's log, at most 200. */
-		async logs(lines = MAX_LOG_LINES) {
+		async logs(lines = MAX_LOG_LINES, pick?: LogPick) {
 			// The log is a file of the folder: read only once the folder is judged (b1f-F004).
 			const ctx = ctxFor();
 			if (existsSync(ctx.slot.dir)) await passGate(ctx).catch((error: ServerError) => refuse(error));
-			return tailLog(fileOf(slot(), "log"), Math.max(1, Math.min(MAX_LOG_LINES, Math.floor(lines))));
+			return tailLog(fileOf(slot(), "log"), Math.max(1, Math.min(MAX_LOG_LINES, Math.floor(lines))), undefined, pick);
 		},
 		/**
 		 * `boss_server restart` (an agent: `boss` false) and `/boss server restart` (the boss). An agent's restart needs a reason of 1 to 200 characters on one line, is refused while

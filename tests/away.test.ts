@@ -10,7 +10,7 @@ import { netSource } from '../src/net.ts';
 import { writeCap } from '../src/capacity.ts';
 import { classify } from '../src/dead.ts';
 import type { ReviveRequest } from '../src/opener.ts';
-import { awayCommand, awayText, shortTime } from '../src/parkboard.ts';
+import { awayCommand, awaySection, awayText, shortTime } from '../src/parkboard.ts';
 import { type DeadRow, parkWelcome, readLedger } from '../src/revive.ts';
 import { poolKey, postItem, updateItem } from '../src/pool/store.ts';
 import { changePark, loadRecord, parkedRoles, parkRole, recordPath, type RoleRecord, rolesDir } from '../src/roles.ts';
@@ -18,6 +18,7 @@ import { closedTabs, noteClosed } from '../src/selfwrap.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { headTool, type HeadHost } from '../src/server/headtools.ts';
 import { createControl } from '../src/control.ts';
+import { addState, emptyCar } from '../src/train/cars.ts';
 import { BOSS, BY_HAND, byHisHand, DAY, HOUR, type Parked, returnedAt } from '../src/waitparking.ts';
 import { until, World } from './fakes.ts';
 
@@ -109,6 +110,33 @@ test('a look shows the last answer, the todos, the waits by name and the file, a
 	assert.deepEqual(look.waits, ['todo:0badf00d#4 «Merge the API» of api owner', `todo:t_${'b'.repeat(10)} «Merge the API» of api owner`, 'ticket:MP-1']);
 	assert.equal(readFileSync(recordPath(w.dir, file), 'utf8'), role); assert.equal(readFileSync(file, 'utf8'), said); assert.deepEqual(readLedger(w.dir, file).missed, []);
 	assert.equal(lookAway(w.dir, 'main 1', at)!.session, id, 'the head and the boss see every workspace'); assert.throws(() => lookAway(w.dir, 'main 1', at, 'wB'), /belongs to workspace wA/);
+});
+
+test('a row says what it waits for and by when at the latest: a todo of a paused main by its subject, a car by its tickets, what nothing here names as what its own todo waits for, and a train as one', () => {
+	const w = store(), held = w.park(1), uid = `t_${'c'.repeat(10)}`, head = 'abcdef01'.padEnd(40, '0'), by = { role: 'main' as const, name: 'i', session: 's', workspace: 'w' };
+	const list = (file: string, id: string, cwd: string, tasks: object[]) => writeFileSync(file, line({ type: 'session', id, cwd }) + line({ type: 'custom', id: 'e1', parentId: null, customType: 'todo/v1', data: { v: 1, tasks, nextId: 9 } }));
+	list(held.file, held.id, held.cwd, [{ id: 4, uid, subject: 'Save format 2', status: 'pending', metadata: { waitsOn: 'timer', until: '2030-01-01T00:00:00Z' } }]);
+	const cars = join(w.dir, 'trainboard', 'demo', 'cars'); mkdirSync(cars, { recursive: true });
+	writeFileSync(join(cars, `api-${head.slice(0, 12)}.json`), JSON.stringify(addState(emptyCar({ project: 'demo', app: 'api', tickets: ['APP-12'], branch: 'fix/save', head, coordinator: 's' }), { state: 'received', at: '2027-01-01T00:00:00Z', by, fields: { train: '2027-01-01-a', departs: 'next' } } as never)));
+	const links = [`todo:${uid}`, 'car:abcdef01', 'car:1234567', 'train:2027-01-01-a'], mine = w.park(2, { links, why: 'Convert the old files (+1)' });
+	list(mine.file, mine.id, mine.cwd, [{ id: 1, subject: 'Convert the old files', status: 'pending', metadata: { waitsOn: `todo:${uid}` } }, { id: 2, subject: 'Publish the tool', status: 'pending', metadata: { waitsOn: 'car:abcdef01 car:1234567 train:2027-01-01-a' } }]);
+	const on = ['Save format 2', 'APP-12'], until = at + 2 * HOUR + 120_000, row = awayOf(w.dir, at).rows.find(r => r.session === mine.id)!;
+	assert.deepEqual(row.condition, { by: 'work', until, on, trains: ['2027-01-01-a'], unnamed: ['Publish the tool'] });
+	assert.match(awayText(w.dir, at, new Set()), new RegExp(`main 2 · api · Convert the old files \\(\\+1\\) · waits for «Save format 2», «APP-12», train 2027-01-01-a and 1 more · at the latest ${shortTime(until, at)}\n`));
+	const look = lookAway(w.dir, 'main 2', at)!; assert.deepEqual(look.waitsFor, [{ link: links[0], name: on[0] }, { link: links[1], name: on[1] }, { link: links[2], name: 'Publish the tool', unnamed: true }, { link: links[3], name: '2027-01-01-a' }]); assert.deepEqual(look.waits.slice(0, 2), [`todo:${uid} «Save format 2» of main 1`, 'car:abcdef01 (APP-12)']);
+});
+
+test('what nothing here names is never said as if the waiting todo were the condition', () => {
+	const w = store(), mine = w.park(1, { links: ['car:1234567'], why: 'Publish the tool' });
+	writeFileSync(mine.file, line({ type: 'session', id: mine.id, cwd: mine.cwd }) + line({ type: 'custom', id: 'e1', parentId: null, customType: 'todo/v1', data: { v: 1, tasks: [{ id: 1, subject: 'Publish the tool', status: 'pending', metadata: { waitsOn: 'car:1234567' } }], nextId: 9 } }));
+	assert.match(awayText(w.dir, at, new Set()), /main 1 · api · Publish the tool · waits for what «Publish the tool» waits for · at the latest/);
+	assert.match(JSON.stringify(awaySection(w.dir, at, new Set(), { name: 'main 1' })), /"waitsFor":\["what «Publish the tool» waits for"\]/);
+});
+
+test('a check pause comes back after seven days of checks at the latest, or on its own date before that', () => {
+	const w = store(), check = { command: 'x', cwd: w.dir, minutes: 5 };
+	w.park(2, { check, until: at + 30 * DAY }); w.park(3, { check, until: at + 2 * DAY }); w.park(4, { check, until: at + 30 * DAY, links: ['ticket:APP-9'] });
+	assert.deepEqual([2, 3, 4].map(n => awayOf(w.dir, at).rows.find(r => r.session === uuid(n))!.condition!.until), [at + 7 * DAY, at + 2 * DAY, at + 7 * DAY]);
 });
 
 test('board_read: counts by default, the list for a project or a name, a look for a name in the reader’s own workspace only', async () => {

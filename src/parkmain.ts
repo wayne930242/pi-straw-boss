@@ -134,7 +134,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 	// `self`: at session_shutdown pi-intercom has taken its id back, so `me()` is empty and the caller names the session.
 	const loops = (self = me()) => loopWaits(d.loopsDir, self, cfg.now());
 	const queue = (self = me()) => parkQueue(guiDir, self, s.file, cfg.now(), false, () => ledgerOfBranch(s.branch()));
-	const list = (input?: unknown, self = me(), q?: ReturnType<typeof queue>) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()), loops(self), q);
+	const list = (input?: unknown, self = me(), q?: ReturnType<typeof queue>) => waiting(ledgerOfBranch(s.branch())?.tasks ?? [], cfg.now(), typeof (input as { watch?: { command?: unknown } })?.watch?.command === 'string', delegation(input, cfg.now()), loops(self), q, self);
 	const requireQueue = (self: string) => {
 		const q = queue(self);
 		if (q.changing) throw new Error(`Stay open: could not confirm your place on ${q.changing} after publishing the park`);
@@ -567,7 +567,7 @@ export function parkMain(kit: Kit, d: WrapDeps, probe: Probe, name: () => string
 		const waits = list();
 		if (!waits.open.length) return 'done';
 		if (waits.refusal || !c.isIdle() || pending || justBack()) return 'busy';
-		await request(c, { why: 'The train owns the car; only independent waits remain.' }, { automatic: true });
+		await request(c, {}, { automatic: true });
 		settle(c);
 		return 'parking';
 	}

@@ -77,7 +77,8 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	assert.ok(size(a.tools.get("boss_rule")!) <= 1_193, `boss_rule: ${size(a.tools.get("boss_rule")!)} characters`);
 	// find_past from the first turn (boss 2027-01-01; measured, +425): no main had searched for it before that day, though every brief names it; kept out of the trimmed set as the other new ones are: all 11,344 to 11,769.
 	assert.ok(size(a.tools.get("find_past")!) <= 425 && a.active?.includes("find_past"), "a main has find_past without a search for it");
-	assert.ok(all <= 11_769, `all of sb's tools hold ${all} characters`);
+	// boss_server logs by `session` and `since` (the boss, 2027-01-02: a look at one tab fetched too much; measured, +71): all 11,769 to 11,840.
+	assert.ok(all <= 11_840, `all of sb's tools hold ${all} characters`);
 	assert.ok(size(a.tools.get('call_tower')!) <= 2_370);
 	assert.ok(size(a.tools.get('pool')!) <= 1_171);
 });

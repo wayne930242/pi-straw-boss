@@ -50,7 +50,7 @@ A tab that came back stays open for at least an hour before sb parks it again.
 Parked tabs read **Paused** and are one folded line at the end of the work board, with their count and the next wake.
 A tab stays in the ordinary list only if it needs somebody: it could not be reopened, what it waits for will not come, it waits for you, or it is 15 minutes overdue.
 While the device is red, a due tab waits up to 10 minutes. Then sb opens such tabs one a minute, unless memory is critically short. A tab you continue yourself does not wait; only critically short memory holds it back, and its row says so.
-Open the line to see them by project. Choose one to read its last answer and todos without opening it, or continue it with a line of what to do there.
+Open the line to see them by project. Each says what it waits for and by when it comes back at the latest. Choose one to read its last answer and todos without opening it, or continue it with a line of what to do there.
 In the terminal, use `/boss board away`, `/boss board show <name or id>` and `/boss resume <name or id> [-- what to do]`.
 Continuing it leaves the tab’s waits as they were.
 

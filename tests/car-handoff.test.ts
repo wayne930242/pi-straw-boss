@@ -205,7 +205,7 @@ test('a receipt leaves a separate date wait parked, not wrapped or posted', asyn
 		now += 60_000; await looks.at(-1)!();
 		await until(() => a.stopped, 'park after the receipt'); await a.stop();
 		const role = loadRecord(recordPath(w.stateDir, file));
-		assert.equal(role?.ended?.reason, 'parked'); assert.equal(role?.park?.until, untilAt);
+		assert.equal(role?.ended?.reason, 'parked'); assert.equal(role?.park?.until, untilAt); assert.match(role?.park?.why ?? '', /^Build window/, 'its own wait is named, as when sb pauses it without a car');
 		assert.ok(!w.broker.delivered.some(msg => msg.message.includes('wrapped up'))); assert.equal(t.items().length, 0);
 	} finally { await w.stopAll(); }
 });
