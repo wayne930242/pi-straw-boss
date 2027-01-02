@@ -48,10 +48,10 @@ export async function readBase(root: string, base: string, remote: boolean): Pro
 
 /** Two commits joined in the object store: the tree, and the files that conflict, if any. Those hold git's marks in it. */
 export async function mergeTrees(cwd: string, ours: string, theirs: string): Promise<{ tree: string; conflicts?: string[] }> {
-	const args = ["-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", ours, theirs];
-	try { return { tree: (await git(cwd, args)).split("\n")[0]! }; } catch (error) {
+	const args = ["merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", ours, theirs];
+	try { return { tree: (await git(cwd, args)).split("\0")[0]! }; } catch (error) {
 		if (!(error instanceof GitError) || error.code !== 1) throw error;
-		const [tree, ...files] = error.said.split("\n");
+		const [tree, ...files] = error.said.split("\0");
 		return { tree: tree!, conflicts: [...new Set(files.filter(Boolean))] };
 	}
 }
@@ -157,5 +157,6 @@ export async function pushCopy(root: string, version: string, head: string | und
 }
 const PINS = "refs/sb/ship/";
 export const pin = (root: string, entry: string, head: string): Promise<string> => git(root, ["update-ref", `${PINS}${entry}`, head]);
-export const pins = async (root: string): Promise<string[]> => (await git(root, ["for-each-ref", "--format=%(refname)", PINS])).split("\n").filter(Boolean).map((r) => r.slice(PINS.length));
+/** The entries that are pinned, or those of them that a commit holds. */
+export const pins = async (root: string, tip?: string): Promise<string[]> => (await git(root, ["for-each-ref", "--format=%(refname)", ...(tip ? [`--merged=${tip}`] : []), PINS])).split("\n").filter(Boolean).map((r) => r.slice(PINS.length));
 export const unpin = (root: string, entry: string): Promise<string> => git(root, ["update-ref", "-d", `${PINS}${entry}`]);

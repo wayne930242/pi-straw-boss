@@ -192,6 +192,15 @@ export class ShipWorld {
 		git(dir, "push", "-q", "origin", "HEAD:main");
 		return git(dir, "rev-parse", "HEAD");
 	}
+	/** Somebody merges these heads into the base by hand, past sb; or moves the base to a head that holds it, such as sb's own copy. False where that does not go. */
+	hand(...heads: string[]): boolean {
+		const dir = this.remote ? join(this.dir, "byhand") : this.root;
+		if (this.remote) { git(this.root, "fetch", "-q"); if (existsSync(dir)) git(dir, "checkout", "-q", "--detach", "origin/main"); else git(this.root, "worktree", "add", "-q", "--detach", dir, "origin/main"); }
+		const from = git(dir, "rev-parse", "HEAD");
+		try { for (const head of heads) git(dir, "merge", "-q", "--no-edit", head); } catch { git(dir, "merge", "--abort"); git(dir, "reset", "-q", "--hard", from); return false; }
+		if (this.remote) git(dir, "push", "-q", "origin", "HEAD:refs/heads/main");
+		return true;
+	}
 	call(request: Record<string, unknown>): Promise<ShipReply> { return this.ship.request({ lang: "en", role: "main", session: "main-1", cwd: this.root, ...request }); }
 	/** The review of a commit, as a reviewer child of a main reports it. */
 	review(cwd: string, o: { head?: string; ok?: boolean; findings?: { level: string; text: string }[]; agent?: string; child?: string } = {}): Promise<ShipReply> {

@@ -46,7 +46,8 @@ export interface Bodies {
 	join: { join: string; version: string; base: string; entries: string[]; settings: Settings };
 	/** `base`: the tip it is joined on. `moved`: the base had moved under the round before. */
 	round: { join: string; round: number; base: string; head: string; tree: string; entries: string[]; resolved: string[]; moved?: true };
-	left: { join: string; why: string };
+	/** `line`: what it met, where it left with a base that has to be repaired. */
+	left: { join: string; why: string; line?: string };
 	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. For a tab `of` is the join, or the run a deployer looks into, and `step` one line on what it is for. */
 	run: { run: string; kind: RunKind; of: string; head: string; step: string; on?: "base" };
 	/** `word`: a tab's, but a reader's, which is a `verdict`. */

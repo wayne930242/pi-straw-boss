@@ -161,8 +161,8 @@ test("a joiner that says stop stops the lane, with its words", async () => {
 	await open({ agent: () => ({ do: "stop", why: "both renamed the same thing" }) });
 	await together(A, A2);
 	await w.settle();
-	assert.deepEqual([w.state.holds.lane?.why, states()], [{ is: "conflict", text: "both renamed the same thing" }, "#1 ready, #2 ready"]);
-	assert.match(w.told.at(-1)!.text, /both renamed the same thing/);
+	assert.deepEqual([w.state.holds.lane?.why, states()], [{ is: "conflict", text: "#2: both renamed the same thing" }, "#1 ready, #2 ready"]);
+	assert.match(w.told.at(-1)!.text, /: #2: both renamed the same thing\nHave the owner of one of them change it/);
 });
 
 // ---- a red gate
@@ -356,6 +356,43 @@ test("a need in another repository: the owner's newest entry there, or a commit 
 	assert.equal(entry(3).state, "merged");
 });
 
+/** A second repository "api" with a ship list, and a branch in it. */
+async function api(): Promise<string> {
+	const dir = join(w.dir, "api"), origin = join(w.dir, "api.git");
+	git(w.dir, "clone", "-q", w.origin, dir);
+	for (const [k, v] of [["user.name", "Ann"], ["user.email", "ann@acme.example"]]) git(dir, "config", k!, v!);
+	git(w.dir, "clone", "-q", "--bare", dir, origin);
+	git(dir, "remote", "set-url", "origin", origin);
+	assert.ok((await w.call({ do: "on", role: "boss", cwd: dir })).ok);
+	git(dir, "checkout", "-q", "-b", "feat/field");
+	commit(dir, { "a.txt": "field\n" });
+	return dir;
+}
+test("a commit that is needed is the entry it is shipped as: a circle is refused at whichever comes second", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	const there = await api(), { dir, head } = w.branch(B[0], B[1]), needs = [`web@${head.slice(0, 9)}`];
+	assert.match(said(await w.call({ cwd: there, needs })), new RegExp(`it waits for web@${head.slice(0, 9)}`));
+	assert.match(said(await w.call({ cwd: dir, needs: ["api"] })), /^This needs api #1, and api #1 needs this\./);
+	assert.ok((await w.call({ cwd: dir })).ok);
+	assert.match(said(await w.call({ cwd: there })), /it waits for web #1/, "it is that entry now");
+	assert.match(said(await w.call({ cwd: dir, needs: ["api"] })), /^This needs api #1/);
+	assert.ok((await w.call({ cwd: there, needs: [] })).ok);
+	assert.ok((await w.call({ cwd: dir, needs: ["api"] })).ok);
+	assert.match(said(await w.call({ cwd: there, needs })), /^This needs web #1, and web #1 needs this\./);
+});
+
+test("who waits for a commit hears when its entry comes back, also where that was shipped later", async () => {
+	await open({ agent: ({ brief }) => (/fix\/a /.test(brief) ? P1(2, "wrong") : OK) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = w.branch(...A), b = await w.entry(B[0], B[1], { needs: [`web@${a.head.slice(0, 8)}`], session: "main-2" });
+	assert.ok(b.reply.ok && (await w.call({ cwd: a.dir })).ok);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.equal(states(), "#1 ready, #2 back:read");
+	assert.deepEqual(w.told.filter((t) => /waits for #2, which came back/.test(t.text)).map((t) => t.to), ["main-2"]);
+});
+
 // ---- the base holds what nobody tested
 const ODD = `git config user.name bot && git config user.email bot@acme.example && git checkout -q --detach origin/main && git merge -q --no-ff --no-commit "$SHIP_COMMIT" && { test ! -f odd || { echo more > b.txt && git add b.txt; }; } && git commit -qm both && git push -q origin HEAD:refs/heads/main`;
 const odd = (agent: (tab: Tab) => Act) => open({ ship: { gate: "test", merge: ODD }, play: (c) => (c === ODD ? "real" : { code: 0 }), agent });
@@ -375,7 +412,7 @@ test("a fault on the base is named: its owner hears, the lane stops, only the re
 	const [dir] = await together(["fix/a", { odd: "1\n" }]);
 	await w.settle();
 	assert.deepEqual([w.state.holds.lane?.why.is, entry(1).state, entry(1).blamed !== undefined], ["another-tree", "merged", true]);
-	assert.match(w.told.find((t) => t.to === "main-1" && /has to be repaired/.test(t.text))!.text, /^#1 fix\/a .* is merged into main and has to be repaired: .*\n.*\n\| P1 b\.txt is not what was reviewed\nRepair it on fix\/a, then call ship/);
+	assert.match(w.told.find((t) => t.to === "main-1" && /^#.* has to be repaired/.test(t.text))!.text, /^#1 fix\/a .* is merged into main and has to be repaired: .*\n.*\n\| P1 b\.txt is not what was reviewed\nRepair it on fix\/a, then call ship/);
 	const c = await w.entry(...C);
 	assert.ok(c.reply.ok);
 	await w.later(HOUR);
@@ -413,6 +450,230 @@ test("one of several that somebody merged by hand: the others wait again, and th
 	assert.deepEqual(w.state.versions.map((v) => [v.places.map((p) => p.place), v.unchecked]), [[[1], true], [[], undefined], [[2], undefined]]);
 });
 
+test("what somebody merged by hand lands together, and each owner hears of his own fault", async () => {
+	await open({ agent: ({ brief }) => (/itself was not tested/.test(brief) ? P1(2, "b.txt is wrong") : OK) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry(...A), b = await w.entry(B[0], B[1], { session: "main-2" });
+	assert.ok(w.hand(a.head, b.head));
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([places(), w.state.versions[0]!.unchecked, w.refused, entry(1).blamed, entry(2).why], [[[1, 2]], true, [], undefined, { is: "read", text: "b.txt is wrong" }]);
+	assert.deepEqual(w.told.filter((t) => /^#.* has to be repaired/.test(t.text)).map((t) => t.to), ["main-2"]);
+});
+
+test("one merged by hand while another is tested is read by itself before that one is joined", async () => {
+	const reads: string[] = [];
+	await open({ play: () => "held", agent: ({ brief }) => { reads.push(brief); return OK; } });
+	await w.entry(...A);
+	await w.settle();
+	const b = w.branch("fix/b", { "b.txt": "nobody read this\n" });
+	assert.ok((await w.call({ cwd: b.dir, session: "main-2" })).ok);
+	w.hand(b.head);
+	w.play = GREEN;
+	w.release("test", { code: 0 });
+	await w.settle();
+	assert.deepEqual(w.state.versions.map((v) => [v.places.map((p) => p.place), v.unchecked]), [[[2], true], [[], undefined], [[1], undefined]], w.kinds());
+	assert.match(reads[0]!, /itself was not tested or read[^]*#2/);
+});
+
+test("a branch that was reviewed against a base nobody had read is no read of that base", async () => {
+	const reads: string[] = [];
+	await open({ agent: ({ brief }) => (reads.push(brief), P1(1, "a.txt is wrong")) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = w.branch(...A);
+	assert.ok((await w.call({ cwd: a.dir })).ok);
+	w.hand(a.head);
+	const b = w.branch(B[0], B[1], { from: "fix/a" });
+	await w.review(b.dir);
+	assert.ok((await w.call({ cwd: b.dir, session: "main-2" })).ok);
+	w.hand(b.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([places(), reads.length, w.state.holds.lane?.why.is, entry(1).why?.text], [[[1, 2]], 1, "another-tree", "a.txt is wrong"], w.kinds());
+});
+
+test("a merge that ran over a hand merge holds both, and the reader can name both", async () => {
+	await odd(({ brief }) => (/itself was not tested/.test(brief) ? P1(2, "c.txt is wrong") : OK));
+	w.play = (c) => { if (c !== ODD) return { code: 0 }; if (entry(2).state === "ready") w.hand(entry(2).head); return "real"; };
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry(...A);
+	await w.entry(C[0], C[1], { alone: true, session: "main-2" });
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([places(), w.refused, states()], [[[1, 2]], [], "#1 merged v1, #2 merged v1:read"]);
+});
+
+test("one that somebody merged by hand is not sent back: what was found in it is for the base", async () => {
+	let hand = true;
+	await open({ agent: (tab) => { if (hand) { hand = false; w.hand(entry(1).head); } return /itself was not tested/.test(tab.brief) ? P1(1, "a.txt is wrong") : { do: "verdict", ok: false, findings: [{ level: "P1", text: "a.txt is wrong", entry: "#1" }, { level: "P1", text: "b.txt is wrong", entry: "#2" }] }; } });
+	await together(A, B);
+	await w.settle();
+	assert.deepEqual([states(), w.state.holds.lane?.why.is, w.state.versions[0]!.unchecked], ["#1 merged v1:read, #2 back:read", "another-tree", true], w.kinds());
+});
+
+test("nobody read it, and somebody merged sb's own copy by hand: no version that was checked", async () => {
+	let there = false;
+	await open({ play: () => "held", agent: () => (there ? OK : "held") });
+	await together(A, B);
+	await w.settle();
+	w.hand(git(w.origin, "rev-parse", "ship/v1"));
+	w.agent = () => "gone";
+	w.play = GREEN;
+	w.release("test", { code: 0 });
+	for (let i = 0; i < 3 && !w.state.versions.length; i++) await w.settle();
+	assert.deepEqual([places()[0], w.state.versions[0]!.unchecked], [[1, 2], true], w.kinds());
+	there = true;
+	w.agent = () => OK;
+	await w.call({ do: "go", role: "lead", session: "lead-1" });
+	await w.settle();
+	assert.deepEqual([w.state.versions.map((v) => v.unchecked), w.state.holds], [[true, undefined], {}]);
+});
+
+// ---- what may still be tried while the base has to be repaired
+const text = (cwd: string, file: string) => { try { return readFileSync(join(cwd, file), "utf8").trim(); } catch { return ""; } };
+/** Brings the base into a branch, repairs it there and ships it. */
+async function repair(dir: string, files: Record<string, string>, over: Record<string, unknown> = {}): Promise<void> {
+	git(dir, "fetch", "-q", "origin");
+	git(dir, "merge", "-q", "origin/main");
+	commit(dir, files);
+	const r = await w.call({ cwd: dir, ...over });
+	assert.ok(r.ok, said(r));
+}
+const FAULTS = ({ cwd }: Tab): Act => { const findings = [["a.txt", "#1"], ["c.txt", "#2"]].flatMap(([file, one]) => (text(cwd, file!) === "bad" ? [{ level: "P1", text: `${file} is bad`, entry: one! }] : [])); return findings.length ? { do: "verdict", ok: false, findings } : OK; };
+/** The base holds a fault of #1 and one of #2, and both owners know. */
+async function twoFaults(): Promise<string[]> {
+	await open({ agent: FAULTS });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry("fix/a", { "a.txt": "bad\n" }), c = await w.entry("fix/c", { "c.txt": "bad\n" }, { session: "main-2" });
+	w.hand(a.head, c.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([w.state.holds.lane?.why.is, entry(1).blamed !== undefined, entry(2).blamed !== undefined], ["another-tree", true, true]);
+	return [a.dir, c.dir];
+}
+const stops = () => w.told.filter((t) => t.to === "lead-1" && /stopped/.test(t.text));
+
+test("two repairs that need each other get in together; until then the lead and the owner hear once what is still wrong", async () => {
+	const [a, c] = await twoFaults();
+	assert.equal(w.ship.views()[0]!.lane.stop!.next.is, "repair");
+	await repair(a!, { "a.txt": "good\n" });
+	for (let i = 0; i < 5; i++) await w.later(HOUR);
+	assert.equal(stops().length, 2);
+	assert.match(stops()[1]!.text, /a\.txt is bad\. Tried since, and it is not repaired: #3 \(c\.txt is bad\)\n/);
+	assert.equal(w.told.filter((t) => t.to === "main-2").length, 1, "the owner of the other fault knows already");
+	await repair(c!, { "c.txt": "good\n" }, { session: "main-2" });
+	await w.settle();
+	assert.deepEqual([places(), w.state.holds, states()], [[[1, 2], [3, 4]], {}, "#1 merged v1, #2 merged v1, #3 merged v2, #4 merged v2"]);
+});
+
+test("a bad urgent one keeps the one that repairs the base out of nothing", async () => {
+	await open({ play: (_c, cwd) => ({ code: text(cwd, "base") === "bad" || text(cwd, "u") === "bad" ? 1 : 0, out: `FAIL ${text(cwd, "u") === "bad" ? "u" : "base"}\n` }) });
+	w.push({ base: "bad\n" });
+	await w.entry(...A);
+	await w.settle();
+	assert.equal(w.state.holds.lane?.why.is, "base-red");
+	await together(["fix/u", { u: "bad\n" }, { urgent: "login is down" }], ["fix/base", { base: "good\n" }, { urgent: "repairs main" }]);
+	await w.settle();
+	assert.deepEqual([states(), w.state.holds], ["#1 merged v2, #2 back:red, #3 merged v1", {}]);
+});
+
+/** The base was merged by hand, its tests fail, and the fault of #1 on it is not read yet. */
+async function redWithFault(): Promise<string> {
+	await open({ agent: (tab) => (w.state.join?.entries.length ? FAULTS(tab) : "held"), play: (_c, cwd) => ({ code: text(cwd, "base") === "bad" ? 1 : 0, out: "FAIL base\n" }) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry("fix/a", { "a.txt": "bad\n", base: "bad\n" });
+	w.hand(a.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([w.state.holds.lane?.why.is, entry(1).blamed], ["base-red", undefined], w.kinds());
+	return a.dir;
+}
+test("the urgent repair of a red base and the owner's repair of a fault on it go together", async () => {
+	const dir = await redWithFault();
+	await w.entry("fix/base", { base: "good\n" }, { urgent: "repairs main" });
+	await w.settle();
+	assert.deepEqual([w.state.holds.lane?.why.is, entry(1).blamed !== undefined], ["another-tree", true], w.kinds());
+	await repair(dir, { "a.txt": "good\n" });
+	await w.settle();
+	assert.deepEqual([places(), w.state.holds], [[[1], [2, 3]], {}], w.kinds());
+});
+
+test("with nothing left to try the lead hears once which ones tried and why each stays, and a new repair is tried again", async () => {
+	await open({ play: (_c, cwd) => ({ code: text(cwd, "base") === "bad" ? 1 : 0, out: `FAIL base ${text(cwd, "n")}\n` }) });
+	w.push({ base: "bad\n" });
+	await w.entry(...A);
+	await w.settle();
+	assert.equal(stops().length, 1);
+	const since = w.state.holds.lane!.since;
+	const { dir } = await w.entry("fix/base", { n: "1\n" }, { urgent: "repairs main", session: "main-2" });
+	for (let i = 0; i < 6; i++) await w.later(HOUR);
+	assert.deepEqual([states(), stops().length, w.state.holds.lane!.since], ["#1 ready, #2 ready", 2, since]);
+	assert.match(stops()[1]!.text, /^The ship list of web stopped\. The base's own tests fail: FAIL base\. Tried since, and it is not repaired: #2 \(FAIL base 1\)\n/);
+	commit(dir, { base: "good\n" });
+	assert.ok((await w.call({ cwd: dir, urgent: "repairs main", session: "main-2" })).ok);
+	await w.settle();
+	assert.deepEqual([states(), w.state.holds], ["#1 merged v2, #2 merged v1", {}]);
+});
+
+test("an urgent one that has nothing to do with the fault: its owner is not told that fault again", async () => {
+	await twoFaults();
+	const before = w.told.filter((t) => /^#.* has to be repaired/.test(t.text)).length;
+	await w.entry("fix/now", { "n.txt": "1\n" }, { urgent: "login is down" });
+	for (let i = 0; i < 3; i++) await w.later(HOUR);
+	assert.deepEqual([before, w.told.filter((t) => /^#.* has to be repaired/.test(t.text)).length, stops().length], [2, 2, 2]);
+});
+
+test("a repair on another branch is told how it gets on", async () => {
+	await twoFaults();
+	assert.match(stops()[0]!.text, /Repair it on the branch it came from and ship that; a repair on another branch needs urgent\./);
+	const { dir } = w.branch("fix/both", { "a.txt": "good\n", "c.txt": "good\n" }), r = await w.call({ cwd: dir });
+	assert.match(said(r), /it gets on once main is repaired\. If it is that repair, call ship again with urgent\./);
+	const again = await w.call({ cwd: dir, urgent: "repairs main" });
+	assert.ok(again.ok && !/gets on once/.test(said(again)));
+	await w.settle();
+	assert.deepEqual([entry(3).state, w.state.holds, entry(1).blamed], ["merged", {}, undefined]);
+});
+
+// ---- rounds that do not count any more
+test("a second run that the one at fault used up is not missing to the next: one red by a time limit sends nobody back", async () => {
+	let joiner = 0, late = true;
+	await open({ agent: ({ kind }) => (kind === "read" ? OK : joiner++ ? { do: "back", entry: "#1", why: "red twice" } : { do: "gate" }) });
+	w.play = (_c, cwd) => (text(cwd, "a.txt") === "two" ? { code: 1 } : text(cwd, "b.txt") === "two" && late ? (late = false, { code: 1 }) : { code: 0 });
+	await together(A, B);
+	await w.settle();
+	assert.deepEqual([states(), w.state.versions[0]!.greenAfterRerun], ["#1 back:red, #2 merged v1", true]);
+});
+
+test("a base that is red by itself once is tried once more before the lane stops", async () => {
+	let n = 0;
+	await open({ ship: { gate: "test", merge: ODD }, play: (c) => (c === ODD ? "real" : { code: ++n === 2 ? 1 : 0 }) });
+	await together(["fix/a", { odd: "1\n" }], C);
+	await w.settle();
+	assert.deepEqual([w.state.holds, w.state.versions.map((v) => v.unchecked), n], [{}, [true, undefined], 3]);
+});
+
+test("a green round whose base moved is no longer on its way: one on it can be withdrawn, and an urgent one takes the lane", async () => {
+	await open({ play: () => "held", agent: (tab) => (tab.kind === "read" ? OK : "held") });
+	await together(A, B);
+	await w.settle();
+	w.push({ "a.txt": "theirs\n" });
+	w.play = GREEN;
+	w.release("test", { code: 0 });
+	await w.settle();
+	assert.deepEqual(w.ship.views()[0]!.lane.join!.steps.map((s) => `${s.is} ${s.state}`), ["join doing", "repair doing", "gate todo", "read todo", "push todo"]);
+	await w.entry("fix/now", { "n.txt": "1\n" }, { urgent: "login is down" });
+	await w.settle();
+	assert.deepEqual([places(), entry(1).state, entry(2).state], [[[3]], "ready", "ready"], w.kinds());
+	assert.match(said(await w.call({ do: "withdraw", entry: "#1" })), /#1 is withdrawn/);
+});
+
+for (const name of ['a"b.txt', "a\\b.txt", "tab\tx.txt", "ä ö .txt "]) test(`a conflict in a file called ${JSON.stringify(name)} is resolved`, async () => {
+	await open({ files: { [name]: "one\n" }, agent: (tab) => (tab.kind === "read" ? OK : (merge(tab, { [name]: "both\n" }), { do: "gate" })) });
+	await together(["fix/a", { [name]: "two\n" }], ["fix/a2", { [name]: "three\n" }]);
+	await w.settle();
+	assert.deepEqual([w.refused, states()], [[], "#1 merged v1, #2 merged v1"]);
+});
+
 // ---- killed servers
 /** A join that meets everything: a conflict, a red gate, a finding, a need on the one that gets off. */
 const ALL = ["run:joiner", "end:joiner", "round", "run:read", "verdict", "end:read", "back:red", "back:read", "lacks", "merged", "told"];
@@ -439,5 +700,16 @@ for (const at of ["blame", "hold", "left"]) test(`killed after a fault on the ba
 	let killed = 0;
 	w.killAt = (e) => e.ev === at && ++killed > 0;
 	for (let i = 0; i < 5; i++) { await w.settle(); if (w.dead) w.restart(); w.now += MIN; }
-	assert.deepEqual([killed, w.state.holds.lane?.why.is, w.state.join, w.events.filter((e) => e.ev === "blame").length, w.told.filter((t) => /has to be repaired/.test(t.text) && t.to === "main-1").length], [1, "another-tree", undefined, 1, 1], w.kinds());
+	assert.deepEqual([killed, w.state.holds.lane?.why.is, w.state.join, w.events.filter((e) => e.ev === "blame").length, w.told.filter((t) => /^#.* has to be repaired/.test(t.text) && t.to === "main-1").length], [1, "another-tree", undefined, 1, 1], w.kinds());
+});
+for (const at of ["verdict", "left", "told"]) test(`killed while one gets off beside a fault on the base, the next server comes to the same: ${at}`, async () => {
+	await redWithFault();
+	w.agent = ({ cwd }) => ({ do: "verdict", ok: false, findings: [["a.txt", "#1"], ["n.txt", "#2"]].flatMap(([file, one]) => (text(cwd, file!) === "bad" ? [{ level: "P1", text: `${file} is bad`, entry: one! }] : [])) });
+	let killed = 0;
+	w.killAt = (e) => kindOf(e) === at && ++killed > 0;
+	const { dir } = w.branch("fix/base", { base: "good\n", "n.txt": "bad\n" });
+	await w.call({ cwd: dir, urgent: "repairs main", session: "main-2" });
+	for (let i = 0; i < 5; i++) { await w.settle(); if (w.dead) w.restart(); w.now += MIN; }
+	assert.deepEqual([killed, states(), w.state.holds.lane?.why.is, w.state.join], [1, "#1 merged v1:read, #2 back:read", "another-tree", undefined], w.kinds());
+	assert.deepEqual(w.told.filter((t) => /^#/.test(t.text)).map((t) => [t.to, /has to be repaired|came back/.exec(t.text)![0]]).sort(), [["main-1", "has to be repaired"], ["main-2", "came back"]]);
 });

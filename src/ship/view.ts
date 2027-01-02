@@ -1,6 +1,6 @@
 import type { ShipAgent, ShipEntryView, ShipStepView, ShipStop, ShipVersionView, ShipView } from "../contracts/ship.ts";
 import { type Target, tabSession } from "./events.ts";
-import { aboard, type Entry, gateGreen, type Hold, isTab, joining, lastOf, openRuns, openTabs, type State, stepRuns, waiting } from "./fold.ts";
+import { aboard, broken, type Entry, gateGreen, type Hold, isTab, joining, lastOf, openRuns, openTabs, overtaken, type State, stepRuns, waiting } from "./fold.ts";
 import { AGAIN_MS, soft } from "./lane.ts";
 import { line } from "./words.ts";
 
@@ -20,7 +20,7 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 	const rests = s.on === "off" && !s.join; // the lane tries nothing there: of its stops only his own time ends one by itself
 	const stop = (h: Hold): ShipStop => {
 		const told = s.told[h.n];
-		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: rests && !(h.by === "boss" && h.until !== undefined) ? { is: "press" } : h.why.is === "base-red" || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? nextTry(h.until, d.now) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
+		return { why: h.why, since: h.since, ...(told ? { told: agent(told.session, told.as, told.name) } : {}), next: rests && !(h.by === "boss" && h.until !== undefined) ? { is: "press" } : broken(h) || h.on === "settings" ? { is: "repair" } : h.until !== undefined ? { is: "until", at: soft(h) ? nextTry(h.until, d.now) : h.until } : { is: "press" }, ...(h.by === "boss" ? { his: true as const } : {}), ...(h.run ? { run: h.run } : {}) };
 	};
 	const waits = (e: Entry): string[] => (e.state === "ready" && !joining(s, e.id) ? d.waits?.(e) ?? [] : []);
 	const entry = (e: Entry): ShipEntryView => ({
@@ -47,7 +47,7 @@ const kindOf = (t: Target) => (t.ask ? "ask" as const : t.after ? "after" as con
 /** The steps of the open join, with their times. */
 function steps(s: State): ShipStepView[] {
 	const j = s.join!, r = j.rounds.at(-1), joiner = openTabs(s).find((x) => x.of === j.id && x.kind === "joiner"), repair = joiner ? [{ is: "repair" as const, state: "doing" as const, at: joiner.at }] : [];
-	if (!r) return [{ is: "join", state: "doing", at: j.at }, ...repair, ...(["gate", "read", "push"] as const).map((is) => ({ is, state: "todo" as const }))];
+	if (!r || overtaken(s, j, r)) return [{ is: "join", state: "doing", at: j.at }, ...repair, ...(["gate", "read", "push"] as const).map((is) => ({ is, state: "todo" as const }))];
 	const runs = j.settings.gate.flatMap((step) => stepRuns(s, j.id, r.head, step)), green = gateGreen(s, j, r), last = runs.at(-1), seen = s.verdicts.findLast((v) => v.head === r.head), tab = openTabs(s).find((x) => x.of === j.id && x.kind === "read");
 	const times = (at?: number, end?: number) => ({ ...(at === undefined ? {} : { at }), ...(end === undefined ? {} : { end }) }), tested = green ? Math.max(r.at, ...runs.map((x) => x.end?.at ?? 0)) : undefined;
 	return [

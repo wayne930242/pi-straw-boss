@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Body, parse, type ShipEvent } from "../src/ship/events.ts";
-import { aboard, EMPTY, fold, foldAll, gateGreen, goodVerdict, joining, lastOf, secondRun, type State, stepRuns, trim, waiting } from "../src/ship/fold.ts";
+import { aboard, EMPTY, fold, foldAll, gateGreen, goodVerdict, joining, lastOf, secondRun, type State, stepRuns, tested, trim, waiting } from "../src/ship/fold.ts";
 
 // The state of a ship registry is folded from its events (docs/specs/2027-01-01-ship-registry.md, "States" and "Invariants" 9).
 
@@ -94,6 +94,19 @@ test("the last run of a step counts, and the second run after a red one is known
 	assert.equal(lastOf(stepRuns(s, "j1", HEAD("d"), "check")), "open");
 	assert.equal(lastOf(stepRuns(s, "j1", HEAD("b"), "check", "base")), "ok");
 	assert.equal(secondRun(s, s.join!)?.run, "r3");
+	const next = (r3: "ok" | "red") => ((x) => secondRun(x, x.join!)?.run)(state(on, ready("ea", "fix/a", HEAD("a")), join("j1", ["ea"]), round("j1", ["ea"]), run("r1", "check"), end("r1", "red"), run("r3", "check"), end("r3", r3), round("j1", ["ea"], HEAD("f"))));
+	assert.deepEqual([next("ok"), next("red")], ["r3", undefined], "a green one counts for the join, a red one for its head");
+});
+
+test("a version that passes clears who was blamed beneath it, and what was tried on a tip counts until a go", () => {
+	const all = [on, ready("ea", "fix/a", HEAD("a")), ready("eb", "fix/b", HEAD("c")), join("j1", ["ea"]), { ...merged("j1", ["ea"]), unchecked: true }, { ev: "blame", entry: "ea", why: { is: "read", text: "odd" }, run: "r1" }, { ev: "hold", on: "lane", why: { is: "another-tree" } }, join("j2", ["eb"], "v2"), round("j2", ["eb"]), { ev: "left", join: "j2", why: "another-tree", line: "odd" }, { ev: "hold", on: "lane", why: { is: "another-tree", tried: [{ place: 2, line: "odd" }] } }] as Body[];
+	const s = state(...all);
+	assert.deepEqual(s.tried, { tip: HEAD("b"), sets: [{ entries: ["eb"], line: "odd", since: true }] });
+	assert.deepEqual([s.holds.lane!.since, tested(s, s.entries.ea!), s.entries.ea!.blamed], [7000, false, "r1"], "the same stop since then");
+	assert.equal(state(...all, { ev: "go", on: "lane" }).tried, undefined);
+	const good = state(...all, join("j3", ["eb"], "v2"), merged("j3", ["eb"], "v2"));
+	assert.deepEqual([good.holds, tested(good, good.entries.ea!), good.entries.ea!.blamed, good.entries.ea!.why, good.owed.filter((o) => o.is === "blame")], [{}, true, undefined, undefined, []]);
+	for (let cut = 0; cut <= all.length; cut++) assert.deepEqual(foldAll(lines(...all), JSON.parse(JSON.stringify(foldAll(lines(...all).slice(0, cut)))) as State), s, `cut at ${cut}`);
 });
 
 test("the newest verdict on a commit decides, and one with a P1 is not good", () => {

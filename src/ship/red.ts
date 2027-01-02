@@ -16,7 +16,7 @@ export const createRed = ({ store }: PartDeps): Part => ({
 		if (came === undefined) store.append("sb", askFor(ask));
 		if (typeof came !== "object") return came ?? "working";
 		const { do: verb, entry, why, head } = came.word!, said = { is, ...(why ? { text: why } : {}) }, run = is === "red" ? { run: trouble.run } : {};
-		return verb === "gate" ? { head: head! } : verb === "back" ? { off: [{ entry: entry!, why: said, ...run }] } : { stop: said, ...run };
+		return verb === "gate" ? { head: head! } : verb === "back" ? { off: [{ entry: entry!, why: said, ...run }] } : { stop: trouble.is === "conflict" ? { ...said, text: `#${trouble.entry.place}: ${why}` } : said, ...run };
 	},
 });
 /** Why the head a joiner leaves is not taken. Of a red gate nothing may change; of a conflict only the files that had one. */

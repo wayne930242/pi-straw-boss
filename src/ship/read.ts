@@ -16,7 +16,9 @@ export const createRead = ({ store }: PartDeps): Part => ({
 		const off = named(entries), blame = named(base?.entries ?? []);
 		if (blame[0]) return { off, blame, stop: { is: "another-tree", text: blame[0].why.text! }, run: blame[0].run! };
 		if (off.length) return { off };
-		if (!join.entries.length ? goodVerdict(state, round.head) : entries.length === 1 && !base && goodVerdict(state, entries[0]!.head) && (await contains(root, entries[0]!.head, round.base) || await onlyRelease(root, await git(root, ["merge-base", entries[0]!.head, round.base]), round.base))) return "read";
+		// Somebody's review of a branch compares it with the base, and so passes over what lies unread there already: for the base itself counts sb's own read, or a review made after that commit became the base.
+		const tip = state.versions.at(-1), own = join.entries.length ? undefined : goodVerdict(state, round.head);
+		if (!join.entries.length ? own && (own.run || (tip?.commit === own.head && own.at > tip.at)) : entries.length === 1 && !base && goodVerdict(state, entries[0]!.head) && (await contains(root, entries[0]!.head, round.base) || await onlyRelease(root, await git(root, ["merge-base", entries[0]!.head, round.base]), round.base))) return "read";
 		const ask: Ask = { kind: "read", of: join.id, head: round.head, step: "the joined head" }, came = cameOf(state, ask);
 		if (came === undefined) store.append("sb", askFor(ask));
 		if (came === undefined || came === "working") return "reading";

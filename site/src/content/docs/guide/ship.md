@@ -31,7 +31,7 @@ Everything that is ready leaves together.
 Two things change that:
 
 - `alone` is for a change that nothing can undo, such as a dropped column. It is merged by itself, and sb proposes it when it sees one.
-- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A circle is refused. `needs: []` takes it back.
+- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A commit that is shipped, before or after, counts as that entry. A circle is refused. `needs: []` takes it back.
 
 ## What sb does
 
@@ -46,8 +46,9 @@ Two things change that:
 | The reader finds a fault | The branch it names comes back and the others go on. Smaller remarks go to the owner and hold up nothing. |
 | Two branches conflict | An agent resolves it, in the files that conflict and nowhere else. If it cannot tell what both sides want, the later branch comes back. |
 | The base's own tests fail | Nobody is blamed. Merging stops, and the project's lead or tower is told, or the owners of what waits if there is neither. A branch shipped with `urgent` may still try, so the repair can get in. |
+| Several branches may repair the base | sb tries them together, because two repairs may need each other, and then in smaller groups down to one. If none gets in, the lead or tower hears once which ones tried and what each still met. A new repair is tried again. |
 | Somebody else pushed to the base | sb merges the branches with the new base and tests and reads the result again. A push that changes only the changelog and version numbers does not count. |
-| Somebody merged a branch by hand, or `merge` changed more than sb tested | sb tests and reads the base by itself before anything else. If a branch on it is at fault, its owner hears of it, and only the repair or something `urgent` may be merged until that is in. |
+| Somebody merged branches by hand, or `merge` changed more than sb tested | sb marks all of them as merged, and tests and reads the base by itself before anything else. If a branch on it is at fault, its owner hears of it. Until the repair is in, only a commit on that same branch or something `urgent` may be merged, so a repair on another branch needs `urgent`. |
 | The base refuses the push | Merging stops, and the message names the setting to add. |
 | `ship.json` on the base is wrong | The last valid settings stay in force. If there were none yet, nothing is merged until the file is repaired. |
 | The sb server restarts | Tests go on running, and the new server carries on from where the old one was. |
