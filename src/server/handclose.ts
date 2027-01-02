@@ -55,7 +55,7 @@ export function createHandClose(d: HandCloseDeps) {
 			if (fileRefusal(file, { root: d.root, checkout: served.find(w => w.workspace === record.workspace)?.checkout }) || seatSessions(dir, 'leads').has(session) || commandRecord(dir).read().holder === session) return false;
 			const cap = readCaps(capDir(join(dir, 'board')), now, true).find(c => c.session === session);
 			if (cap?.runs?.length) return false; // its subagents still work: a tower's revive takes their results up
-			const { found } = await readBackApart(file, s => s, LIST_BYTES), loops = loopWaits(undefined, session, at), q = parkQueue(dir, session, file, at, true, () => found), list = waiting(found?.tasks ?? [], at, false, undefined, loops, q);
+			const { found } = await readBackApart(file, s => s, LIST_BYTES), loops = loopWaits(undefined, session, at), q = parkQueue(dir, session, file, at, true, () => found), list = waiting(found?.tasks ?? [], at, false, undefined, loops, q, session);
 			// Still check shared waits, but a link confirmed open at quit may already have landed by this look.
 			const open = record.ended?.openLinks;
 			const unchecked = Array.isArray(open) ? list.links.filter(link => !open.includes(link)) : list.links;

@@ -46,6 +46,8 @@ import { askOpener, deliverSlip, handedText, namedFor, sendOf, type SlipDoor, ty
 import type { Origin } from "../work/piece.ts";
 import { towerSender } from "./topicroute.ts";
 import { deviceToken, keepManifest, manifestKey, openedManifests, trainIntegrator } from "./towertrain.ts";
+import type { LogPick } from "./log.ts";
+import { logPick } from "./logpick.ts";
 
 // The tower tools a run calls (docs/specs/2026-10-26-sb-backend.md, Tower tools in a run). In a run each tool is a thin client of the server: the run's extension sends `run-tool { token, tool, args }`,
 // and the server does the work as the workspace's tower identity (its reach, its opener, its control channel, the link holder), so the header of everything a run sends names the identity and replies
@@ -65,7 +67,7 @@ type Answer = { ok: boolean; error?: string; code?: string; [key: string]: unkno
 /** The sb server's own part of `boss_server`, which main.ts supplies. */
 export interface ServerTools {
 	status(): unknown;
-	logs(lines: number): string[];
+	logs(lines: number, pick?: LogPick): string[];
 	ledgerSweep?(key: string): Promise<unknown>;
 	/** Restarts the server; the one-a-minute limit is decided there, by the server. Rejects with the reason it refuses. */
 	restart(reason: string, by: string): Promise<void>;
@@ -801,8 +803,8 @@ async function localTool(host: ToolHost, name: string, args: Record<string, unkn
 			const action = args.action;
 			if (action === "status") return json(host.server.status());
 			if (action === "logs") {
-				const lines = typeof args.lines === "number" && Number.isInteger(args.lines) ? Math.min(Math.max(args.lines, 1), 200) : 200, text = host.server.logs(lines).join("\n");
-				return { text: text || "(the log is empty)", details: { lines: text ? text.split("\n").length : 0 } };
+				const lines = typeof args.lines === "number" && Number.isInteger(args.lines) ? Math.min(Math.max(args.lines, 1), 200) : 200, pick = logPick(args, host.now()), text = host.server.logs(lines, pick).join("\n");
+				return { text: text || (pick ? "(no line of the log matches)" : "(the log is empty)"), details: { lines: text ? text.split("\n").length : 0 } };
 			}
 			if (action !== "restart") throw new Error("action is status, logs, or restart");
 			const reason = typeof args.reason === "string" ? args.reason.trim() : "";

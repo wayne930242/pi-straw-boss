@@ -32,7 +32,7 @@ const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** `name` as it stands, not as part of a longer word or of a path. A Chinese name has no word edge to look for. */
 const says = (words: string, name: string) => new RegExp(`${/^\w/.test(name) ? '(?<![\\w/-])' : ''}${escape(name)}${/\w$/.test(name) ? '(?![\\w-])' : ''}`).test(words);
 /** What two texts share: their words, and for Chinese each pair of characters. */
-const parts = (s: string) => new Set([...s.toLowerCase().matchAll(/[a-z0-9][a-z0-9.-]+/g)].map((m) => m[0]).concat([...s.matchAll(/(?=(\p{Script=Han}{2}))/gu)].map((m) => m[1]!)));
+export const parts = (s: string) => new Set([...s.toLowerCase().matchAll(/[a-z0-9][a-z0-9.-]+/g)].map((m) => m[0]).concat([...s.matchAll(/(?=(\p{Script=Han}{2}))/gu)].map((m) => m[1]!)));
 /** Whether a wait is words at all: a link, a timer, a loop and a monitor have their own ways to end. */
 export const isWords = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '' && parseLinks(value) === undefined && !/^(?:timer|(?:loop|monitor):\S+)$/i.test(value.trim());
 

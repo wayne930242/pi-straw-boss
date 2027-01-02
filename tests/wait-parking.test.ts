@@ -18,7 +18,7 @@ import { keptText, readLedger } from '../src/revive.ts';
 import { execFileSync } from 'node:child_process';
 import { openStore, storeDirFor } from '@weihung1017/work-store';
 import { claimOp } from '@weihung1017/work-store/rules';
-import { BOSS, BY_HAND, conversation, parkRequest, waiting, WELCOME } from '../src/waitparking.ts';
+import { BOSS, BY_HAND, conversation, parkRequest, waiting, waitName, WELCOME } from '../src/waitparking.ts';
 import { IDLE_MS, WRAP_MESSAGE } from '../src/wrapup.ts';
 import { postItem, readItems, poolKey } from '../src/pool/store.ts';
 import { awayCommand } from '../src/parkboard.ts';
@@ -338,6 +338,20 @@ test('todos that only block each other are no wait', () => {
 	const now = Date.now(), blocked = (n: number, by: number) => ({ id: n, subject: `Step ${n}`, status: 'pending' as const, blockedBy: [by] });
 	const rows = [{ id: 1, subject: 'Build', status: 'pending' as const, metadata: { waitsOn: 'timer', until: new Date(now + 6 * hour).toISOString() } }, blocked(2, 3), blocked(3, 2), blocked(4, 3), blocked(6, 5), blocked(5, 1)];
 	assert.deepEqual(waiting(rows, now).unclear, [2, 3, 4]); assert.match(waiting(rows, now).refusal!, /#2 Step 2; #3 Step 3; #4 Step 4/); assert.equal(waiting(rows.filter(r => r.id < 2 || r.id > 4), now).refusal, undefined);
+});
+test('a link to an open todo of the same list is an order inside it: what the tab waits for is that todo’s own wait, and a circle of such links is named', () => {
+	const now = Date.now(), uid = 't_abcdefghij', row = (n: number, waitsOn: string, more: object = {}) => ({ id: n, subject: `Step ${n}`, status: 'pending' as const, metadata: { waitsOn, ...more } });
+	const list = (...rows: object[]) => waiting(rows as never, now, false, undefined, undefined, undefined, id);
+	for (const inner of [`todo:${uid}`, `todo:${id.slice(0, 8)}#5`]) {
+		const got = list(row(30, inner), { ...row(5, 'car:aabbccd'), uid });
+		assert.deepEqual([got.links, got.refusal, waitName(got)], [['car:aabbccd'], undefined, 'Step 5 (+1)'], inner);
+		assert.deepEqual(list(row(30, `${inner} train:2026-12-26-a`), { ...row(5, 'car:aabbccd'), uid }).links, ['train:2026-12-26-a', 'car:aabbccd'], 'a wait beside it counts');
+		assert.deepEqual(list(row(30, inner), { ...row(5, 'car:aabbccd'), uid, status: 'completed' }).links, [inner], 'one that is not open on the list is a wait like any other');
+		const circle = list(row(30, inner), { ...row(5, 'todo:t_bcdefghijk'), uid }, { ...row(6, `todo:${uid}`), uid: 't_bcdefghijk' });
+		assert.deepEqual(circle.unclear, [30, 5, 6]); assert.match(circle.refusal!, /#30, #5, #6: they only wait for each other/);
+	}
+	const until = new Date(now + 6 * hour).toISOString(); assert.equal(list(row(30, `todo:${uid}`, { until }), { ...row(5, 'car:aabbccd'), uid }).earliest, Date.parse(until), 'its own date stands');
+	assert.deepEqual(list(row(30, 'todo:0badf00d#5'), row(5, 'car:aabbccd')).links, ['todo:0badf00d#5', 'car:aabbccd'], 'the number of another main’s list');
 });
 test('a refused try stays silent and asks nobody again for ten minutes', async () => {
 	const w = await rig('timer'), { herdr } = world, all = [...herdr.panes];

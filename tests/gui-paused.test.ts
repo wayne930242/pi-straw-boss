@@ -5,9 +5,12 @@ import type { Away, AwayLook, AwayRow } from "../src/contracts/pause.ts";
 import type { Base, Net, Unit } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
 import { wakeFoot } from "../gui/adeaway.ts";
+import { whenOf } from "../gui/aderest.ts";
 import { putFacts, STATES, stateOf } from "../gui/adestate.ts";
 import { popped } from "../gui/backstack.ts";
 import { m } from "../gui/paraglide/messages.js";
+import { metWords, waitWords } from "../gui/paused.ts";
+import { conditionWords } from "../gui/pausewords.ts";
 import { shutSheets } from "../gui/psheet.ts";
 import { formatRoute, type Route } from "../gui/router.ts";
 import { NO_PAGES } from "./ade-pages.ts";
@@ -210,12 +213,22 @@ test("each row says its own: its condition or none, its age and project, and 繼
 	assert.equal(line("sample-timed"), m.pu_at({ time: m.ade_time_tomorrow({ time: tomorrow }) }));
 	assert.equal(line("sample-clock"), m.pu_at({ time: m.pu_today({ time: new Date(s.clock.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) }) }));
 	assert.equal(line("sample-room"), m.pu_due({ time: "14:16" }));
-	assert.equal(line("sample-link"), m.pu_waits({ what: "Save format 2" }));
+	assert.equal(line("sample-link"), `${m.pu_waits({ what: "Save format 2" })} · ${m.pu_latest({ time: whenOf(s.link.condition!.until, at.now) })}`, "what it waits for, and by when at the latest");
 	assert.equal(line("sample-answer"), s.answer.need);
 	assert.equal(w.row("sample-answer").querySelector("a.pz-line")!.getAttribute("href"), "w/wA/s/sample-answer", "what he must answer leads to it");
 	assert.match(w.row("sample-failed").textContent, /Workspace wA is not open any more/);
 	assert.match(w.row("sample-failed").textContent, /pi --session/);
 	for (const session of ["sample-his", "sample-long", "sample-timed", "sample-link", "sample-failed", "sample-room"]) assert.equal(go(session), m.pu_go(), session);
+});
+
+test("a train and a wait that nothing names have their own words, in the row and in the opened one", () => {
+	const until = Date.now() + DAY, now = until - DAY, row = pauseSamples(now).link, latest = m.pu_latest({ time: whenOf(until, now) }), train = "2027-01-01-a", zh = { locale: "zh-TW" } as const;
+	const said = (more: object) => conditionWords({ ...row, condition: { by: "work", until, ...more } }, now);
+	assert.equal(said({ on: ["Save format 2"], trains: [train], unnamed: ["Publish the tool"] }), [m.pu_waits({ what: "Save format 2" }), m.pu_waits_train({ what: train }), m.pu_waits_unnamed({ what: "Publish the tool" }), latest].join(" · "));
+	assert.equal(said({ unnamed: ["Publish the tool"] }), `${m.pu_waits_unnamed({ what: "Publish the tool" })} · ${latest}`);
+	assert.deepEqual([waitWords({ link: `train:${train}`, name: train }), waitWords({ link: "car:1234567", name: "Publish the tool", unnamed: true }), waitWords({ link: "car:abcdef0", name: "APP-12" })], [m.pu_item_train({ what: train }), m.pu_item_unnamed({ what: "Publish the tool" }), m.pu_item({ what: "APP-12" })]);
+	assert.equal(metWords({ what: `train:${train} landed`, at: now, name: train }), m.pu_met_landed({ name: `${m.role_train()} ${train}` }));
+	assert.deepEqual([m.pu_waits_train({ what: train }, zh), m.pu_item_train({ what: train }, zh), m.pu_waits_unnamed({ what: "X" }, zh)], ["等火車 2027-01-01-a 完成", "火車 2027-01-01-a 完成", "等「X」要的結果"]);
 });
 
 test("the mark: a solid seal for 等你繼續, hollow while it is on its way; the clock for a time, the hourglass for the rest", async (t) => {
@@ -772,7 +785,7 @@ test("the foot of a paused conversation says the pane's words, and 繼續", asyn
 	const s = pauseSamples(at.now), posted: string[] = [];
 	const foot = (row: AwayRow) => { const el = wakeFoot(row, { live: true, at: at.now, post: async (path) => (posted.push(path), { ok: false, status: 409, body: { why: "busy", reason: "english" } }) }) as unknown as El; return { el, say: el.querySelector("span")!.textContent, go: el.querySelector("button")! }; };
 	assert.equal(foot(s.his).say, m.pu_wait());
-	assert.equal(foot(s.link).say, m.pu_waits({ what: "Save format 2" }));
+	assert.equal(foot(s.link).say, `${m.pu_waits({ what: "Save format 2" })} · ${m.pu_latest({ time: whenOf(s.link.condition!.until, at.now) })}`);
 	assert.equal(foot(s.long).say, m.pu_long({ n: 7 }));
 	assert.equal(foot(s.stopping).say, m.pu_pausing());
 	assert.equal(foot(s.stopping).go.hidden, true);

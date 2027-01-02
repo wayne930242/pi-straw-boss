@@ -48,6 +48,7 @@ import { TOWER_TOPIC_DESCRIPTION, towerTopic } from "./topictower.ts";
 import { readLines } from "./lineboard.ts";
 import { lineNames, lineOf } from "./lines.ts";
 import { OPS, TOWER_LINE_DESCRIPTION, towerLine } from "./linetool.ts";
+import { logPick } from "./server/logpick.ts";
 export { tabLabel };
 const arg = (description: string) => Type.Optional(Type.String({ description }));
 export const FORWARD_DESCRIPTION = "Tower run only: the ID from [event id: <id>] on an event's first line. A car slip (why=shared) goes to the integrator as it came, stamped with its sender. Other work (tower_reply only: a route call, the boss's message, a head relay, a tower's send, a pool_waits notice, a dispatch_handed notice, a dispatch_returned after a give-back) becomes a pool item offered to to: it claims it as a todo with the sender, the words as they came and the check, or declines it and it comes back to you.";
@@ -160,10 +161,11 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 			if (server) tool("boss_server", (retryTower ? "retry-tower: main retries its own crash-held tower. " : "") + "status works even if down; logs omit secrets and message text. restart logs caller and reason, once/minute; refused after a boss stop or during a train. Reopen with /boss gui.",
 				Type.Object({
 					action: retryTower ? Type.Union([Type.Literal("status"), Type.Literal("logs"), Type.Literal("restart"), Type.Literal("retry-tower")]) : Type.Union([Type.Literal("status"), Type.Literal("logs"), Type.Literal("restart")]),
-					lines: Type.Optional(Type.Number({ description: "logs: line count (max/default 200)." })),
-					reason: Type.Optional(Type.String({ description: "restart: reason, 1 line, 1–200 chars." })),
+					lines: Type.Optional(Type.Number({ description: "logs: max/default 200; session: id prefix; since: ISO or 15m" })),
+					session: Type.Optional(Type.String()), since: Type.Optional(Type.String()),
+					reason: Type.Optional(Type.String({ description: "restart: 1 line, 1–200 chars." })),
 				}),
-				async ({ action, lines, reason }) => {
+				async ({ action, lines, session, since, reason }) => {
 					if (action === "retry-tower") {
 						if (!retryTower || role() !== "main" || s.isTower || s.remoteOrigin || link.remoteScope()) throw new Error("Only the local main may retry its own tower");
 						const done = await retryTower(); return { text: `Retried the tower of ${done.workspace}.`, details: done };
@@ -173,8 +175,8 @@ export function createTools({ pi, cfg, s, guiDir, me, role, tell }: Kit, { mainD
 						return { text: JSON.stringify(result, null, 2), details: result };
 					}
 					if (action === "logs") {
-						const text = (await server.logs(lines ?? 200)).join("\n");
-						return { text: text || "(the log is empty)", details: { lines: text ? text.split("\n").length : 0 } };
+						const pick = logPick({ session, since }, cfg.now()), text = (await server.logs(lines ?? 200, pick)).join("\n");
+						return { text: text || (pick ? "(no line of the log matches)" : "(the log is empty)"), details: { lines: text ? text.split("\n").length : 0 } };
 					}
 					const done = await server.restart(reason ?? "", { boss: false });
 					return { text: `The sb server ${done.server}: pid ${done.pid}, pi-straw-boss ${done.version}.`, details: done };

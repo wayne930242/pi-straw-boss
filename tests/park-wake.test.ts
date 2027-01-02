@@ -78,10 +78,11 @@ test('an unserved wait tells the next head just once and retries when its own to
 test('the local board, owner lookup and topic purge still see the parked main after a week', async () => {
 	const w = rig('echo not-for-display'); w.edit({ tickets: ['DEMO-23'] });
 	const dir = topicsDir(w.dir); writeTopic(dir, { v: 1, name: 'Build', scope: 'CI', repos: ['demo'], session: id, at: w.at, by: 'tower' });
-	w.clock.now += 8 * DAY; purgeTopics(dir, new Set(), w.clock.now);
-	assert.equal(readTopic(dir, id)?.name, 'Build');
+	w.clock.now += 6 * DAY;
 	const seam = boardSeam({ dir: join(w.dir, 'board'), now: () => w.clock.now });
 	assert.deepEqual(seam.rows({ bases: [] })?.filter(r => r.state === 'parked') ?? [], [], 'behind the fold: it needs nobody'); assert.equal(seam.away()?.rows[0]?.session, id);
+	w.clock.now += 2 * DAY; purgeTopics(dir, new Set(), w.clock.now);
+	assert.equal(readTopic(dir, id)?.name, 'Build');
 	const text = awayText(w.dir, w.clock.now, new Set());
 	assert.match(text, /Build.*CI/); assert.doesNotMatch(text, /not-for-display/);
 	const got = await lookupOwners({ ticket: 'DEMO-23', key: 'demo-23' }, { stateDir: w.dir, live: new Map(), now: w.clock.now });
