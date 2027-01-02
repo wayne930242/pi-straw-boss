@@ -45,7 +45,7 @@ test("the standing prompts carry none of 0.90.0's sentences: main.md's blocked c
 	// 0.92.0 (docs/specs/2026-11-26-just-in-time-prompts.md): the re-ask rules come at their moment: call_tower's blocked result names boss_wait_ask; a parked wait is never asked again (A1, boss 2026-12-06).
 	assert.ok(!main.includes("Re-ask a wait") && BLOCKED_NOTE.includes("only with boss_wait_ask") && parkedText("W1").includes("do not ask it again"), "one re-ask way (F003)");
 	for (const gone of ["ask him yourself with `ask_user_question`", "other than the boss", "parks it and it returns as `wait_returned` when he is back", "call `boss_wrap`", "daily memory entry"]) assert.ok(!main.includes(gone), `main.md: ${gone}`);
-	assert.ok(main.includes("blocked (external wait, unauthorized decision, unknown owner)"));
+	assert.ok(!main.includes("blocked ("), "call_tower says it");
 	// 0.134.0 (todo pool B): the board line is the todo list's, so there is no separate board to clear.
 	assert.ok(main.includes("Name/todos are your board line") && !main.includes("leave the board cleared."));
 	for (const off of [false, true]) {

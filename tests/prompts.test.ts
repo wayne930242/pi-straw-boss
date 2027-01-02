@@ -146,13 +146,15 @@ test("main binds coordination and specifies worker entries and the result route"
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
 	assert.ok(main.includes("`coordinating` with {{dir}}/planning.md"));
 	assert.doesNotMatch(main, /`coding` or `writing`/);
-	assert.ok(main.includes("entry skill `coordinating` section 4 picks for the task"));
+	assert.ok(!main.includes("entry skill"), "coordinating section 4 says it, and sb delivers that skill at the first dispatch");
 	for (const term of ["a child calls `caller_ping` and stops", "answer with `subagent_resume`", "the boss's words quoted"]) assert.ok(read("planning.md").includes(term), term);
 });
 
 test("D19: the main calls the tower at three points only, routine progress stays on the board, and a milestone goes without a reply", () => {
 	const main = readFileSync(`${PROMPT_DIR}/main.md`, "utf8");
-	for (const term of ["`call_tower` only", "milestone (", "shared (", "blocked (", "Progress/incidents: todos only"]) assert.ok(main.includes(term), `main.md names ${term}`);
+	assert.ok(main.includes("Progress/incidents: todos only"));
+	// sb lighter (2027-01-02): the three points stand in the tool every main carries, and main.md no longer repeats them.
+	assert.match(CALL_TOWER_DESCRIPTION, /^Message your tower at three points only: why milestone \(.*shared \(.*blocked \(/); assert.ok(!main.includes("milestone ("));
 	// 0.92.0 (just-in-time prompts): the heads-up and the reply flag are call_tower's own description, read at the call.
 	for (const term of ["reply false unless needed", "a heads-up before you change anything outside your tab", "reply false; go ahead at once"]) assert.ok(CALL_TOWER_DESCRIPTION.includes(term), `call_tower names ${term}`);
 	assert.doesNotMatch(main, /call_tower reaches the tower \(report coordination friction there\)/);
@@ -505,7 +507,7 @@ test("capacity: main and planning dispatch up to the budget, standing and towers
 	const read = (f: string) => readFileSync(`${PROMPT_DIR}/${f}`, "utf8");
 	for (const [file, terms] of [
 		["main.md", ["{{dir}}/planning.md"]], // 0.92.0: idle and a capacity notice come with the nudge and the notice (tests/just-in-time.test.ts)
-		["planning.md", ["capacity budget", "tasks supplying required output or landed changes", "\"points\""]],
+		["planning.md", ["capacity budget", "`points`"]],
 		["standing.md", ["A `capacity_notice` is your incident", "`under`", "`stale`", "`quota`", "`device-silent`"]],
 		["tower.md", ["A `capacity` notice is an incident"]],
 		["tower-run.md", ["A `capacity` notice from the sb server", "is an incident, not a report"]],

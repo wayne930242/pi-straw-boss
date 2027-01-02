@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { type Agent, type AgentOptions, settle, World } from "./fakes.ts";
 import { ServerWorld } from "./server-world.ts";
+import { createToolSearchExtension } from "@earendil-works/pi-coding-agent";
+import { stamp } from "../src/header.ts";
+import { serverId, slotOf } from "../src/server/record.ts";
 
 // docs/specs/2026-11-23-lite-main.md: what Straw Boss gives a main is lighter. The plan's graph steers nothing and gates nothing (§1), the role section is the same bytes for the whole session,
 // boss_duty included (§2), no count caps a main's workers (§3), and train_car and link_request are registered only where they can be used (§4).
@@ -51,7 +54,7 @@ test("a todo call that sets, changes, or clears a plan's graph posts no steer, a
 test("the section carries the dispatch rules from the first run, with no graph and no plan-first wording", async () => {
 	for (const env of [{}, { STRAW_BOSS_INTEGRATION: "off" }] as Record<string, string>[]) {
 		const t = await section(await main(env));
-		for (const term of ["planning.md (bindings)", "apps-config.md (owners)", "entry skill `coordinating` section 4 picks for the task"]) assert.ok(t.includes(term), `${JSON.stringify(env)}: names ${term}`);
+		for (const term of ["planning.md (bindings)", "apps-config.md (owners)"]) assert.ok(t.includes(term), `${JSON.stringify(env)}: names ${term}`);
 		assert.doesNotMatch(t, /plan first|metadata\.graph|## Graph:/);
 		await world!.stopAll();
 	}
@@ -137,6 +140,27 @@ test("a main's tool list: train_car only with integration on and an app with `in
 	assert.deepEqual(await toolsOf({ integrationOff: false, integrationApp: false, link: true }), [...base, "link_request"].sort(), "no app with integration");
 	await world!.stopAll();
 	assert.deepEqual(await toolsOf({ integrationOff: false, integrationApp: true, link: true }), [...SB].sort(), "both on");
+});
+
+// sb lighter, part 4 (2027-01-02): 73 coordinators carried train_car's 2,961 characters in a week and none called it. The integrator and a train set cars by hand; a coordinator finds its `restart` list by search or by the notice that names it.
+test("train_car is in the integrator's sight alone: a coordinator finds it by search, and has it after a notice of the server that names it", async () => {
+	world = new World();
+	sw ??= new ServerWorld();
+	const { slot: _slot, version: _version, by: _by, env: _env, cli: _cli, now: _now, log: _log, ...reach } = sw.ctx({ version: "0.44.0" }), cwd = project(true);
+	const a = world.agent({ id: "m", name: "Docs", pane: "wA:p1", tab: "wA:t1", ui: true, extensions: createToolSearchExtension(), env: { HOME: sw.env.HOME! }, deps: { stateDir: world.stateDir, version: "0.44.0", adoptMs: 30, cwd: () => cwd, server: sw.server(reach) } });
+	const has = () => a.active?.includes("train_car");
+	await a.start();
+	await a.promote();
+	await section(a);
+	assert.equal(a.tools.get("train_car")?.exposure, "deferred");
+	assert.ok(!has(), "a coordinator does not carry it");
+	const server = serverId(slotOf("", { HOME: sw.env.HOME! }));
+	const text = stamp({ from: { id: server, name: "straw boss", role: "session" }, kind: "car_notice", scope: "session", to: [], reply: false }, "a held car. train_car state=restart lists it.");
+	await a.fire("message_end", { message: { role: "custom", customType: "intercom_message", content: text, details: { from: { id: server }, message: { content: { text } } } } });
+	assert.ok(has(), "the notice that names it loads it");
+	a.active = a.active!.filter((name) => name !== "train_car");
+	await a.tool("boss_duty", { duty: "integrator", reason: "run trains" });
+	assert.ok(has(), "the integrator has it in the same turn");
 });
 
 /** Turns integration (config.json of the state folder) and Straw Link (`link/enabled`) on or off, as the boss's GUI or an edit would. */

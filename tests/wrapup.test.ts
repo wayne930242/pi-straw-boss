@@ -355,20 +355,20 @@ test("a main that only waits is told once of finished todos and old waits, also 
 	await r.a.call("boss_promote");
 	await settle();
 	const uid = (c: string) => `t_${c.repeat(10)}`, open = (id: number, c: string, waitsOn?: string) => ({ id, uid: uid(c), subject: c, status: "pending", ...(waitsOn && { metadata: { waitsOn } }) });
-	const list = [open(1, "a"), open(2, "b", "his reply"), open(3, "c", "monitor:9e30b182-285c-4358-97b6-5c0357ede80d"), open(4, "d")];
-	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 5, tasks: list } });
+	const list = [open(1, "a"), open(2, "b", "his reply"), open(3, "c", "monitor:9e30b182-285c-4358-97b6-5c0357ede80d"), open(4, "d"), open(5, "e", "car:aabbccd")];
+	r.a.entries.push({ customType: "todo/v1", data: { v: 1, nextId: 6, tasks: list } });
 	let shown: string[] = [];
 	r.a.bus.set("todo:phase", [(q) => { const e = q as { items: string[]; out?: unknown }; e.out = Promise.resolve({ items: Object.fromEntries(e.items.map((i) => [i, { phase: shown.includes(i) ? "shown" : "armed", bound: true, completable: shown.includes(i), missing: { commands: [], red: [], verdicts: [] } }])) }); }]);
 	r.advance(IDLE_MS);
 	await r.look();
 	assert.equal(r.nudges().length, 0, "a watch runs and nothing is finished or old");
-	shown = [uid("a")];
+	shown = [uid("a"), uid("e")]; // #5 has every check and waits for its car: it is not done, and nobody is asked to close it
 	r.advance(12 * 3600_000);
 	await r.look();
 	assert.equal(r.nudges().length, 1);
 	const text = String(r.nudges()[0]!.content);
 	assert.match(text, /still open: #1 "a"\. .*past their date: #2 "b"\./);
-	assert.doesNotMatch(text, /#3|#4/);
+	assert.doesNotMatch(text, /#3|#4|#5/);
 	await turn(r.a);
 	await turn(r.a); // new work, a new idle period
 	r.advance(25 * 3600_000);

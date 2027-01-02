@@ -6,7 +6,7 @@ import type { Reply } from "./socket.ts";
 import { WARD_LOOK_MS, type WardRec, wardOf } from "./ward.ts";
 import type { WatchQuery } from "./watchread.ts";
 import type { WatchFact } from "../snooze.ts";
-import { actionable, removed, signals, type Signals } from './watchsignals.ts';
+import { actionable, removed, signals, type Signals, tellsIdle } from './watchsignals.ts';
 
 // The server-owned watches behind a main's `boss_watch` (docs/specs/2026-11-23-lite-b2-d-e-f.md §3.3), which replace the watchdog subagent. Each watch runs watch-read's verdict (watchread.ts) over the server's own readings, chaining
 // `since` inside the server as the retired `cli.mjs watch` did over the socket, and wakes the main that asked with one line written here: no transcript, path, or monitor command (watch-read's unit view excludes them).
@@ -206,8 +206,10 @@ export function createWatches(d: WatchesDeps) {
 		w.newest = { state, line, at };
 		if (!w.everyChange && !w.ward) {
 			const before = w.signals, previous = w.observed ?? w.told?.facts;
-			w.signals = signals(r, w.idleMs); w.observed = facts;
+			w.signals = { ...signals(r, w.idleMs), ...(before?.idled !== undefined ? { idled: before.idled } : {}) }; w.observed = facts;
 			const current = w.signals;
+			// What ended under it since is news that its next idle brings.
+			if (before && (removed(before.running, current.running).length || removed(before.children, current.children).length || current.passed?.some(id => !before.passed?.includes(id)))) delete current.idled;
 			const changes: string[] = [];
 			if (before) {
 				const difference = (label: string, old: string[], next: string[]) => {
@@ -235,6 +237,8 @@ export function createWatches(d: WatchesDeps) {
 				if (!same) w.progress = [...(w.progress ?? []), line.slice(line.indexOf(': ') + 2)].slice(-32);
 				save(); return flush(w);
 			}
+			if (tellsIdle(current)) current.idled = current.stands;
+			else delete current.idled; // a question or an error told since makes its next idle news
 		}
 		// A `changed` that carries the facts told last is no change (a state that came and went, or a restarted server's first verdict); after a restart a repeat of the last state is none either.
 		if ((w.everyChange || w.ward) && w.told && w.told.facts === facts && (state === "changed" || (w.restarted && w.told.state === state))) {

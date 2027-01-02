@@ -6,7 +6,7 @@ import { fieldsOf, stampedBody } from './headerfields.ts';
 import { serverId, slotOf } from './server/record.ts';
 
 const gates = new WeakMap<ExtensionAPI, Map<string, () => boolean>>();
-const names = new Set(['link_request', 'link_job', 'boss_rotate', 'sb_ward', 'boss_fork', 'boss_duty', 'sb_doctor']);
+const names = new Set(['link_request', 'link_job', 'boss_rotate', 'sb_ward', 'boss_fork', 'boss_duty', 'sb_doctor', 'train_car']);
 const mentioned = new RegExp(`\\b(?:${[...names].join('|')})\\b`, 'g');
 const search = 'tool_search';
 
@@ -55,7 +55,7 @@ function noticeText(m: Notice, server: string, tookFork?: (id: string) => boolea
 		if (typeof raw !== 'string' || d?.message?.crossMachine) return '';
 		const h = fieldsOf(raw), body = stampedBody(raw);
 		if (!body || !h?.id || h.id !== d?.from?.id || h.origin || h.verified) return '';
-		if (h.id === server && ['capacity_notice', 'link_job', 'evidence_request'].includes(h.kind ?? '')) return body;
+		if (h.id === server && ['capacity_notice', 'link_job', 'evidence_request', 'car_notice'].includes(h.kind ?? '')) return body;
 		// A peer can write a matching header. handFork changes the local record before sending.
 		if (h.kind === 'handoff' && h.role === 'main' && body.startsWith('sb fork: main ')) {
 			const id = /Check: boss_fork \{"fork":"([^"]+)"/.exec(body)?.[1];

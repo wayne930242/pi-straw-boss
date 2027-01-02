@@ -89,7 +89,7 @@ test("sb's tools registered outside a child, less those in a child, equal PARENT
 		await run.stop("quit");
 	}
 	// `train_car` is added at the join only where an sb server is reachable (traincar.ts, `enabled`), which a fake world has not: recorded through its own registrar.
-	trainCarTool({ pi: { on: () => {}, registerTool: (tool: { name: string }) => seen.add(tool.name) }, s: { isTower: false, isTrain: true }, cfg: { now: Date.now }, me: () => "main-1" } as never, () => undefined, { client: {}, enabled: () => true, keepRegistering: () => {} } as never, async () => {})();
+	trainCarTool({ pi: { on: () => {}, registerTool: (tool: { name: string }) => seen.add(tool.name) }, s: { isTower: false, isTrain: true }, cfg: { now: Date.now }, me: () => "main-1" } as never, () => undefined, { client: {}, enabled: () => true, keepRegistering: () => {} } as never, async () => {}, () => false)();
 	// `link_job` (docs/specs/2026-12-06-straw-link-later.md §0) is registered where Straw Link is set up, in a child too: it is no parent's only.
 	const linkedChild = world.agent({ id: "c2", pane: "wA:p8", tab: "wA:t1", env: { PI_SUBAGENT_ID: "run-2" } });
 	await linkedChild.start();

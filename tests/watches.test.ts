@@ -173,10 +173,68 @@ test('only edges needing attention wake by default', () => {
 	}
 	for (const unit of [{ waits: [{ id: 'L1' }] }, { monitors: [{ id: '1', status: 'running' }] }, { subs: [{ name: 'a', mark: 'working' }] }]) {
 		const active = signals({ ok: true, unit });
-		assert.ok(!actionable('changed', before, active)); assert.ok(actionable('changed', active, before));
+		assert.ok(!actionable('changed', before, active)); assert.ok(actionable('changed', active, signals({ ok: true, unit: {} })));
 	}
 	const busy = signals({ ok: true, unit: { subs: [{ name: 'a', mark: 'working' }, { name: 'b', mark: 'working' }] } });
 	assert.ok(!actionable('changed', busy, signals({ ok: true, unit: { train: { status: 'live', step: 'test passed' }, subs: [{ name: 'a', mark: 'done' }, { name: 'b', mark: 'working' }] } })));
+});
+
+// sb lighter, part 3 (2027-01-02): of 1,009 watch wakes in a week, 242 told of a monitor that ended well under a unit that worked on; the watcher did something in 20.
+test('a monitor or the last child that ends well under a unit that works on is kept for the next wake; a failure, and an end that leaves the unit at rest, wake', async () => {
+	const m = (id: string, status: 'running' | 'done' | 'error', exit?: number) => ({ id, what: id, status, lines: 0, at: 0, ...(exit !== undefined ? { exit } : {}) });
+	const w = world(); await w.add({ everyChange: undefined });
+	const child = unit({ key: 'c', name: 'alpha' });
+	await w.beat(netOf([unit({ monitors: [m('1', 'running')], subs: [child] })]));
+	await w.beat(netOf([unit({ monitors: [m('1', 'done', 0)], subs: [child] })]));
+	await w.beat(netOf([unit({ monitors: [m('1', 'done', 0)] })]));
+	assert.deepEqual(w.sent.map(x => x.text), []);
+	assert.match(JSON.stringify(w.watches.list('s1')), /monitor ended: 1.*child finished: alpha/);
+	await w.beat(netOf([unit({ monitors: [m('2', 'running'), m('1', 'done', 0)] })]));
+	await w.beat(netOf([unit({ monitors: [m('2', 'error', 1), m('1', 'done', 0)] })]));
+	assert.equal(w.sent.length, 1); assert.match(w.sent[0]!.text, /monitor ended: 2.*exit 1.*progress: .*monitor ended: 1/);
+	await w.beat(netOf([unit({ monitors: [m('3', 'running')] })]), RATE_MS);
+	await w.beat(netOf([unit({ mark: 'idle', monitors: [m('3', 'done', 0)] })]));
+	assert.equal(w.sent.length, 2); assert.match(w.sent[1]!.text, /monitor ended: 3.*mark idle/);
+	w.watches.stopAll();
+});
+
+test('a unit idle again after a turn that moved neither its todos nor its train tells nothing new, over a restart too; once they moved it does', async () => {
+	const dir = mkdtempSync(join(tmpdir(), 'watch-idle-')), file = join(dir, 'watches.json'); dirs.push(dir);
+	const at = (mark: Unit['mark'], done: number) => netOf([unit({ mark, todo: { done, total: 4 } })]);
+	const w = world({ file }); await w.add({ everyChange: undefined });
+	await w.beat(at('idle', 1)); assert.equal(w.sent.length, 1);
+	await w.beat(at('working', 1), RATE_MS); await w.beat(at('idle', 1));
+	assert.equal(w.sent.length, 1);
+	await w.beat(at('working', 1));
+	w.watches.stopAll(); const b = world({ file, clock: w.clock, net: at('working', 1) }); b.watches.start(); await settle();
+	await b.beat(at('working', 1)); await b.beat(at('idle', 1)); assert.equal(b.sent.length, 0);
+	await b.beat(at('working', 2)); await b.beat(at('idle', 2));
+	assert.equal(b.sent.length, 1); assert.match(b.sent[0]!.text, /mark idle.*todo 2\/4/); b.watches.stopAll();
+});
+
+test('idle again is news for a unit that shows neither todos nor a train, for one whose child or monitor ended since, and for one at another todo', async () => {
+	const m = (status: 'running' | 'done') => ({ id: '1', what: '1', status, lines: 0, at: 0, ...(status === 'done' ? { exit: 0 } : {}) }), child = unit({ key: 'c', name: 'alpha' }), todo = { done: 1, total: 4 };
+	const cases: Record<string, [between: Partial<Unit>[], rest: Partial<Unit>]> = {
+		bare: [[{}], {}],
+		child: [[{ todo, subs: [child] }, { todo }], { todo }],
+		monitor: [[{ todo, monitors: [m('running')] }, { todo, monitors: [m('done')] }], { todo, monitors: [m('done')] }],
+		'another todo': [[{ todo: { ...todo, now: 'b' } }], { todo: { ...todo, now: 'b' } }],
+	};
+	for (const [name, [between, rest]] of Object.entries(cases)) {
+		const w = world(); await w.add({ everyChange: undefined });
+		await w.beat(netOf([unit({ mark: 'idle', ...(name === 'bare' ? {} : { todo: name === 'another todo' ? { ...todo, now: 'a' } : todo }) })])); assert.equal(w.sent.length, 1, name);
+		for (const u of between) await w.beat(netOf([unit({ mark: 'working', ...u })]), RATE_MS);
+		assert.equal(w.sent.length, 1, name);
+		await w.beat(netOf([unit({ mark: 'idle', ...rest })]), RATE_MS); assert.equal(w.sent.length, 2, name); w.watches.stopAll();
+	}
+});
+
+test('a unit idle again after a question or an error that was told is news, at the same todo too', async () => {
+	for (const between of ['waiting', 'error'] as const) {
+		const w = world(), at = (mark: Unit['mark']) => netOf([unit({ mark, todo: { done: 1, total: 4 } })]); await w.add({ everyChange: undefined });
+		for (const mark of ['idle', 'working', between, 'working', 'idle'] as const) await w.beat(at(mark), RATE_MS);
+		assert.equal(w.sent.length, 3, between); assert.match(w.sent[2]!.text, /mark idle/); w.watches.stopAll();
+	}
 });
 
 const marks = ["waiting", "error", "working"] as const;

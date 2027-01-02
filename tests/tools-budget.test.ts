@@ -59,7 +59,7 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	// Todo pool B2 (docs/specs/2026-12-02-todo-pool.md §8, 2026-12-02; measured, -553): board_set goes, its snooze is boss_snooze ({why, for?, watch?, todo?} and one line): trimmed 7,770 to 7,217, all 13,665 to 13,112.
 	// The owner lookup (docs/specs/2026-12-09-owner-lookup.md, 2026-12-09; measured, +72): board_read's `ticket`, who owns a ticket id now (section owners alone), its description cut to one clause: trimmed 7,217 to 7,289, all 13,671 to 13,744 (+73).
 	// On demand: includes pi 1.3.0's search tool (558), not tools it has yet to load.
-	assert.ok(trimmed <= 6_124, `the trimmed tools hold ${trimmed} characters`);
+	assert.ok(trimmed <= 5_889, `the trimmed tools hold ${trimmed} characters`);
 	const all = tools.reduce((n, t) => n + size(t), 0);
 	// The work pool (docs/specs/2026-12-02-todo-pool.md §3, A3, 2026-12-02; measured): `pool` is new, registered at the join for every joined session (post, claim, return, drop, list), 1,095 characters, kept out of the trimmed set as the other new ones are: all 12,570 to 13,665.
 	// Todo pool B4 (2026-12-02; measured, -18): boss_wrap no longer says "clear your board" (the line goes with the session): all 13,112 to 13,094.
@@ -77,9 +77,9 @@ test("a main's always-on sb tools stay within their budget, and boss_status is g
 	assert.ok(size(a.tools.get("boss_rule")!) <= 1_193, `boss_rule: ${size(a.tools.get("boss_rule")!)} characters`);
 	// find_past from the first turn (boss 2027-01-01; measured, +425): no main had searched for it before that day, though every brief names it; kept out of the trimmed set as the other new ones are: all 11,344 to 11,769.
 	assert.ok(size(a.tools.get("find_past")!) <= 425 && a.active?.includes("find_past"), "a main has find_past without a search for it");
-	// boss_server logs by `session` and `since` (the boss, 2027-01-02: a look at one tab fetched too much; measured, +71): all 11,769 to 11,840.
-	assert.ok(all <= 11_840, `all of sb's tools hold ${all} characters`);
-	assert.ok(size(a.tools.get('call_tower')!) <= 2_370);
+	// boss_server logs by `session` and `since` (the boss, 2027-01-02: a look at one tab fetched too much; measured, +71), and sb lighter (boss 2027-01-02; measured, -235): call_tower's `why` and `linkWait.state` are enums in place of unions of literals, 2,370 to 2,140 here: trimmed 6,124 to 5,889, all 11,769 to 11,605.
+	assert.ok(all <= 11_605, `all of sb's tools hold ${all} characters`);
+	assert.ok(size(a.tools.get('call_tower')!) <= 2_140);
 	assert.ok(size(a.tools.get('pool')!) <= 1_171);
 });
 
@@ -95,7 +95,7 @@ test("the short link tools keep their actions, arguments and approval rules", as
 	assert.ok(a.active?.includes('tool_search') && !a.active.includes('link_request') && !a.active.includes('link_job'));
 	// Same linked coordinator as the role measurements: 15,213 to 10,090, including tool_search, without boss_server; boss_rule (2026-12-29) adds 1,193, find_past (2027-01-01) 425.
 	const opening = [...a.tools.values()].filter(t => a.active?.includes(t.name) && t.name !== 'ask_user_question').reduce((sum, t) => sum + size(t), 0);
-	assert.ok(opening <= 11_708, `linked opening: ${opening} characters`);
+	assert.ok(opening <= 11_473, `linked opening: ${opening} characters`);
 	assert.ok(size(a.tools.get('pool')!) <= 1_715);
 	assert.deepEqual(schema(request).properties.action.enum, ACTIONS);
 	assert.deepEqual(schema(request).required, ["action", "reason"]);
