@@ -84,7 +84,7 @@ test("each version says where it is, and each target what answers there", () => 
 	const lines = printShip(FULL, "en").split("\n");
 	assert.equal(lines.find((l) => l.startsWith("Latest")), "Latest v4 #4, Deploying, Being tested again · v3 #3, Live, No tests · v2 #2, Merged, Green on the second run, Deploy failed Harbor");
 	assert.match(printShip(view({ versions: [version(4)], targets: [target("test", { now: { failed: "v4", commit: "a", at: AT - MIN } })] }), "en"), /test · v4 Deploy failed 1 min$/);
-	assert.deepEqual(lines.slice(-4), ["  test · v3 Live 20 min · Deploying v4 1 min", "  Harbor · Not read back · Held Two versions in a row failed · next v4", "  shop · Waits for you First deploy", "  desk · Not now closed until 18:00"]);
+	assert.deepEqual(lines.slice(-4), ["  test · v3 Live 20 min · Deploying v4 1 min", "  Harbor (site) · Not read back · Held Two versions in a row failed · next v4", "  shop · Waits for you First deploy", "  desk · Not now closed until 18:00"]);
 });
 
 test("a stop says when it goes on, and whose it is: his pause ends, sb's tries again", () => {
