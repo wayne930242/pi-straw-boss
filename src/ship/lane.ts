@@ -11,7 +11,7 @@ import { commandEnv, type Exit, type Runner, wordOf } from "./run.ts";
 import { brokeSettings, settingsAt } from "./settings.ts";
 import { runDir, type Store } from "./store.ts";
 import { joinerThere } from "./tabs.ts";
-import { type Lang, sayIn } from "./words.ts";
+import { type Lang, whyLine } from "./words.ts";
 
 // The lane of one repository (docs/specs/2027-01-01-ship-registry.md, "The lane"): it joins what waits, has it tested, moves the base and reads it back. One pass at a time, and each step is worked out from the events and from
 // what git and the processes say now, never from what this server remembers; so a new server goes on where the old one was killed. What is on the base has passed: `land` alone moves it, and only a round whose gate and read are green.
@@ -110,8 +110,13 @@ export function createLane(d: LaneDeps) {
 	/** Something that may pass by itself: after two hours somebody is told, and the lane tries on. */
 	const waitOn = (why: Why, since: number, run?: string, after = TELL_MS) => {
 		waits.add(why.is);
-		if (now() - since >= after && !st().holds.lane) add({ ev: "hold", on: "lane", why, until: now() + AGAIN_MS, ...(run ? { run } : {}) });
+		const held = st().holds.lane;
+		if (now() - since < after) return;
+		if (!held) add({ ev: "hold", on: "lane", why, until: now() + AGAIN_MS, ...(run ? { run } : {}) });
+		else if (broken(held) && st().runs[run ?? ""]?.kind !== "guard") notIn(held, aboard(st()).map((e) => ({ place: e.place, line: whyLine(d.lang(), { is: why.is }) })));
 	};
+	/** The stop for the base once more, where somebody else is not in yet or for another reason. */
+	const notIn = (hold: Hold, tried: NonNullable<Why["tried"]>) => { if (tried.length && JSON.stringify(hold.why.tried) !== JSON.stringify(tried)) add({ ev: "hold", on: "lane", why: { ...hold.why, tried }, ...(hold.run ? { run: hold.run } : {}) }); };
 	/** A "not now" that is over: its step ended otherwise since, or nobody asks for it any more. While it waits or runs again the stop stands, whatever else runs. */
 	const answeredSince = (h: Hold | undefined): boolean => {
 		if (h?.why.is !== "not-now") return false;
@@ -160,17 +165,16 @@ export function createLane(d: LaneDeps) {
 	};
 	/** Why one that may repair the base does not get on at all; empty while its check still runs. */
 	const barred = (s: State, e: Entry, gate: readonly string[]): string | undefined => {
-		const why = d.parts.map((p) => p.mayBoard?.(e, [], s)).find(Boolean), runs = gate.slice(0, -1).map((step) => stepRuns(s, e.id, e.head, step)).find((x) => lastOf(x) !== "ok"), say = sayIn(d.lang());
+		const why = d.parts.map((p) => p.mayBoard?.(e, [], s)).find(Boolean), runs = gate.slice(0, -1).map((step) => stepRuns(s, e.id, e.head, step)).find((x) => lastOf(x) !== "ok");
 		if (why || !runs) return why;
-		if (due(runs) === "lost") return say("它的檢查中斷了兩次", "its check broke off twice");
-		return now() - (notNow(runs)[0]?.end!.at ?? now()) >= TELL_MS ? say("它的檢查一直說現在不行", "its check keeps saying not now") : "";
+		if (due(runs) === "lost") return whyLine(d.lang(), { is: "lost", raw: runs[0]!.step });
+		return now() - (notNow(runs)[0]?.end!.at ?? now()) >= TELL_MS ? whyLine(d.lang(), { is: "not-now" }) : "";
 	};
 	/** Nothing is left to try on this tip: who leads hears once which ones tried or cannot, and what each still met. */
 	const stays = (hold: Hold, tip: string, gate: readonly string[]) => {
 		const s = st(), sets = s.tried?.tip === tip ? s.tried.sets.filter((x) => x.since) : [], all = waiting(s).map((e) => ({ e, bar: mayTry(s, e) ? barred(s, e, gate) : undefined }));
 		const tried = all.flatMap(({ e, bar }) => { const mine = sets.filter((x) => x.entries.includes(e.id)), met = bar ? { line: bar } : mine.findLast((x) => x.entries.length === 1) ?? mine.at(-1); return met ? [{ place: e.place, ...(met.line ? { line: met.line } : {}) }] : []; });
-		if (!tried.length || JSON.stringify(hold.why.tried) === JSON.stringify(tried) || all.some(({ bar }) => bar === "")) return;
-		add({ ev: "hold", on: "lane", why: { ...hold.why, tried }, ...(hold.run ? { run: hold.run } : {}) });
+		if (!all.some(({ bar }) => bar === "")) notIn(hold, tried);
 	};
 	async function start(known: Settings | undefined, there: readonly Entry[]) {
 		const s = st(), hold = s.holds.lane, red = broken(hold), untested = !red && s.versions.at(-1)?.unchecked;

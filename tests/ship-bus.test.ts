@@ -737,9 +737,9 @@ test("a repair that waits for one that may not try is named to the lead, once, w
 	assert.match(stops()[1]!.text, /b\.txt is bad\. Not in yet: #3 \(it waits for #1\)\n/);
 });
 
-for (const [how, why] of [["lost", "its check broke off twice"], [{ code: 75 }, "its check keeps saying not now"]] as const) test(`the only repair of a red base does not pass its first check, and the lead hears why: ${why}`, async () => {
+for (const [step, how, why] of [["check", "lost", "It broke off twice: check"], ["check", { code: 75 }, "Its command keeps saying not now"], ["test", { code: 75 }, "Its command keeps saying not now"]] as const) test(`the only repair of a red base is held up by its ${step}, and the lead hears why: ${why}`, async () => {
 	let bad = false;
-	await open({ ship: { gate: ["check", "test"] }, play: (c, cwd) => (c === "check" ? (bad ? how : { code: 0 }) : { code: text(cwd, "base") === "bad" ? 1 : 0, out: "FAIL base\n" }) });
+	await open({ ship: { gate: ["check", "test"] }, play: (c, cwd) => (bad && c === step && text(cwd, "base") === "good" ? how : { code: c === "test" && text(cwd, "base") === "bad" ? 1 : 0, out: "FAIL base\n" }) });
 	w.push({ base: "bad\n" });
 	await w.entry(...A);
 	await w.settle();
