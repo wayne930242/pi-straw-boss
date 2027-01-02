@@ -439,6 +439,17 @@ test("a press leads to the agent's conversation, after what stands over it has g
 	assert.deepEqual(w.order, []);
 });
 
+test("with another agent going on the line names that one, and leads to it or nowhere", async (t) => {
+	const { next } = loanSamples(START), w = await world(t, { loan: next });
+	assert.equal(w.part(".loan-go").getAttribute("href"), null, "never to the one that is done");
+	for (const how of ["turns-done", "session-gone"] as const) {
+		await w.snap({ ...next, ended: { ...next.ended, how, next: { ...next.ended.next, session: "home" } } });
+		assert.equal(w.part(".loan-go").getAttribute("href"), "w/wA/s/home", how);
+	}
+	await w.click(w.part(".loan-go"));
+	assert.deepEqual(w.opened, ["w/wA/s/home"]);
+});
+
 test("a session that is gone is no link", async (t) => {
 	const lent = loanSamples(START).lent, w = await world(t, { loan: { ...lent, who: { session: "nobody", name: "首頁截圖比對" } } }), go = w.part(".loan-go");
 	assert.equal(go.getAttribute("href"), null);

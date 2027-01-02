@@ -151,8 +151,8 @@ export function mountLoan({ net, talk, open, post: send = post, now = Date.now, 
 	// ---------- the way to the agent ----------
 	let route: Route | undefined;
 	const routeTo = (loan: Loan): Route | undefined => {
-		const session = loan.who.session, away = net()?.away;
-		if (loan.ended?.how === "session-gone") return;
+		const next = loan.ended?.next, session = next ? next.session : loan.who.session, away = net()?.away;
+		if (!session || (!next && loan.ended?.how === "session-gone")) return; // the line names the next one, so it leads to no other
 		const ws = locate(net(), session)?.base.id ?? [...(away?.needs ?? []), ...(away?.rows ?? [])].find((r) => r.session === session)?.workspace;
 		return ws === undefined ? undefined : { view: "session", ws, key: session };
 	};

@@ -15,7 +15,7 @@ export function loanFromUrl(net: Net, change: (edit: (net: Net) => void) => void
 	const [first, other] = unitsOf(net).filter((r) => !r.sub).map((r) => r.unit);
 	if (first) loan.who = { session: first.key, name: first.name };
 	if ("ended" in loan) {
-		if ("next" in loan.ended) loan.ended.next = { name: other?.name ?? say("圖紙辨識測試", "drawing-tests") };
+		if ("next" in loan.ended) loan.ended.next = { name: other?.name ?? say("圖紙辨識測試", "drawing-tests"), ...(other ? { session: other.key } : {}) };
 		if ("left" in loan.ended) loan.ended.left = "vite";
 	}
 	net.loan = loan;
