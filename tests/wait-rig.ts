@@ -14,14 +14,14 @@ export type Row = { id: number; uid?: string; subject?: string; status: string; 
 
 /** A computer with mains, their session files, their capacity files and the server's look at what they wait on. */
 export function computer() {
-	const dir = mkdtempSync(join(tmpdir(), 'wait-fate-')), live = new Set([waiter]), told: { to: string; text: string }[] = [];
+	const dir = mkdtempSync(join(tmpdir(), 'wait-fate-')), live = new Set([waiter]), told: { to: string; text: string; calm?: true }[] = [];
 	const w = { now: Date.parse('2026-12-29T04:00:00Z') };
 	const caps = new Map<string, MainCap>(), index = new Map<string, ReturnType<typeof waitIndexer>>();
 	/** What a main's session does with a message that does not arrive: refuse it, or break the sender. */
 	const broken = new Map<string, 'refuses' | 'throws'>(), logged: string[] = [];
-	const tell = (to: string, text: string) => {
+	const tell = (to: string, text: string, _key?: unknown, calm?: true) => {
 		if (broken.get(to) === 'throws') throw new Error(`no way to ${to}`);
-		return Promise.resolve(!broken.has(to) && (told.push({ to, text }), true));
+		return Promise.resolve(!broken.has(to) && (told.push({ to, text, ...(calm === true && { calm }) }), true));
 	};
 	const lead: { of?: string; throws?: true } = {}, slips: CarFile[] = [];
 	const deps = { stateDir: dir, cwdOf: () => dir, now: () => w.now, log: (event: string) => void logged.push(event), live: () => live, tell, tellTower: async () => false, tellHead: async () => false, waitCars: () => slips,

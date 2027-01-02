@@ -30,6 +30,8 @@ function unclear({ wait, until = 0 }: Row, now: number): boolean {
 	const links = parseLinks(wait);
 	return links === undefined || links === "invalid";
 }
+/** A wait that still stands: a link, or a date ahead. Its todo has more to come than its checks say (a car not landed), and it is not for its main to close. */
+const holds = (r: Row, now: number) => (r.until ?? 0) > now || (!!r.wait && !unclear(r, now));
 
 export function tidy({ pi, cfg, s, me, guiDir }: Kit) {
 	const named = new Set<string>(), since = new Map<string, number>();
@@ -43,7 +45,7 @@ export function tidy({ pi, cfg, s, me, guiDir }: Kit) {
 			next = now + HOUR;
 			const rows = openRows(snapshotOfBranch(s.branch())), key = (r: Row) => `${r.uid} ${r.wait}`;
 			const phases = await askPhases(pi.events, me(), rows.map((r) => r.uid)) ?? {};
-			const done = rows.filter((r) => phases[r.uid]?.phase === "shown" && phases[r.uid]!.completable && !named.has(r.uid));
+			const done = rows.filter((r) => phases[r.uid]?.phase === "shown" && phases[r.uid]!.completable && !named.has(r.uid) && !holds(r, now));
 			// Words that name work sb can follow have a better wait today, whatever their date says.
 			const world = nameWorld(guiDir, me(), now), linked = (await Promise.all(rows.map(async (r) => ({ r, by: done.includes(r) || named.has(`link ${key(r)}`) ? [] : await wordsNaming(r.task, world).catch(() => []) })))).filter((x) => x.by.length);
 			const old = rows.filter((r) => {

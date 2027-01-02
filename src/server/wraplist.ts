@@ -12,7 +12,7 @@ type Group = (typeof IDLE)[number] | typeof STILL;
 /** `todos`, of the fourth group (docs/specs/2026-12-24-claims.md): the claimed todos the lead was told of. */
 interface Member { id: string; name: string; group: Group; pending: boolean; todos?: string[] }
 /** `dark`: per main, what the lead was told of and nobody can tell now, or that the main's file does not say: no news when it is known again. */
-interface List { lead: string; sent?: number; members: Member[]; dark?: Record<string, string[]>; /** The same of a main no look shows now, kept for a day: a reload takes it off the net for a moment. */ away?: Record<string, { at: number; todos: string[] }> }
+interface List { lead: string; sent?: number; members: Member[]; dark?: Record<string, string[]>; /** The same of a main no look shows now, kept for a day: a reload takes it off the net for a moment. */ away?: Record<string, { at: number; todos: string[] }>; /** When the lead was last told that a main only waits: each turn of it ends and starts the group anew, which is no news for a day. */ waited?: Record<string, number> }
 
 /** Deferral is a fact of every open row, including those past the capacity file's display cut. */
 function idleGroup(m: MainFacts | undefined, cap: MainCap | undefined, now: number): Group | undefined {
@@ -26,7 +26,7 @@ function idleGroup(m: MainFacts | undefined, cap: MainCap | undefined, now: numb
 const markOf = (session: string, r: ClaimRow) => `${r.uid ?? `${session}${keyOf(r)}`}${r.state === "lead" ? "!" : r.twice ? "~" : ""}`;
 
 /** One capacity scan, no sessions polled. Exits retire their marks immediately. A failed send or a throttled entry stays pending only while it still belongs on the list. */
-export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], readings: MainCap[], now: number, tell: (id: string, text: string) => Promise<unknown>) {
+export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], readings: MainCap[], now: number, tell: (id: string, text: string, kind?: undefined, o?: { noWake?: boolean }) => Promise<unknown>) {
 	const leads = leadSessions(dir);
 	if (!leads.size) return;
 	const mains = projectMains(dir, net), caps = new Map(readings.map(c => [c.session, c]));
@@ -37,6 +37,7 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 		const was = raw.lead === lead && typeof raw.dark === "object" && raw.dark !== null ? raw.dark as Record<string, string[]> : {}, dark: Record<string, string[]> = {};
 		const gone = raw.lead === lead && typeof raw.away === "object" && raw.away !== null ? raw.away as NonNullable<List["away"]> : {};
 		const marks = (id?: string) => [...prior.flatMap(r => (id === undefined || r?.id === id) && Array.isArray(r?.todos) ? r.todos : []), ...[...Object.entries(was), ...Object.entries(gone).map(([k, g]) => [k, g?.todos] as const)].flatMap(([k, l]) => (id === undefined || k === id) && Array.isArray(l) ? l : [])];
+		const waited = Object.fromEntries(Object.entries(raw.lead === lead && typeof raw.waited === "object" && raw.waited !== null ? raw.waited as Record<string, number> : {}).filter(([, at]) => now - at < AWAY_MS));
 		const away: NonNullable<List["away"]> = {}, here = new Set(mains.map(m => m.id));
 		for (const id of new Set([...prior.map(r => r?.id), ...Object.keys(was), ...Object.keys(gone)])) {
 			const at = gone[id]?.at ?? now, todos = [...new Set(marks(id))];
@@ -57,7 +58,7 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 			const group = m.left ? "left open" : coordinator(m) && idleGroup(facts.find(f => f.session === m.id), caps.get(m.id), now);
 			if (!group) continue;
 			const last = prior.find(r => r?.id === m.id && r.group === group);
-			next.members.push({ id: m.id, name: m.name, group, pending: last?.pending !== false });
+			next.members.push({ id: m.id, name: m.name, group, pending: last ? last.pending !== false : !(group === "waiting" && waited[m.id] !== undefined) });
 		}
 		if (next.members.some(m => m.pending) && (next.sent === undefined || now - next.sent >= HALF_HOUR)) {
 			const who = (m: Member) => `${m.pending ? "+" : ""}${JSON.stringify(m.name)} (${m.id})`, idle = next.members.some(m => m.group !== STILL);
@@ -65,13 +66,16 @@ export async function wrapLists(dir: string, net: LocalNet, facts: MainFacts[], 
 			const text = [`Project ${project} ${idle ? "wrap-up " : ""}(+ new):`, ...rows, ...(still.size ? [`${STILL}: ${[...still].map(([m, r]) => `${who(m)}: ${stillText(r, now)}`).join("; ")}`] : []),
 				...(idle ? ["Use your judgment: ask a main to wrap (boss_close_wrapped with request: true), leave it open, or give it work. Bring what remains to the boss in one list, not one question per main."] : []),
 				...(still.size ? ["sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, a link cannot be read, or a main keeps work twice without a change: give it to another main, or bring it to the boss."] : [])];
-			const result = await tell(lead, text.join("\n")).catch(() => undefined);
+			// A main that only waits asks nothing of the lead, so alone it starts no turn of his.
+			const quiet = next.members.every(m => !m.pending || m.group === "waiting");
+			const result = await tell(lead, text.join("\n"), undefined, ...(quiet ? [{ noWake: true }] : [])).catch(() => undefined);
 			if (result === "delivered" || result === "queued") {
 				next.sent = now;
-				for (const m of next.members) m.pending = false;
+				for (const m of next.members) { if (m.pending && m.group === "waiting") waited[m.id] = now; m.pending = false; }
 				for (const [m, r] of still) m.todos = r.map(x => markOf(m.id, x));
 			}
 		}
+		if (Object.keys(waited).length) next.waited = waited;
 		if (Object.keys(dark).length) next.dark = dark;
 		if (Object.keys(away).length) next.away = away;
 		if (JSON.stringify(raw) !== JSON.stringify(next)) writeJson(file, next);

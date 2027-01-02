@@ -308,3 +308,12 @@ test('a main that cannot be told, or a lead that cannot be looked up, holds back
 	d.main(heir, [{ id: 9, uid: V, status: 'completed' }, { ...waits(`todo:${V}`), id: 5, uid: 't_bbbbbbbbbb' }]); await d.look(MIN);
 	assert.match(d.said(heir)[0] ?? 'silent', /landed.*take #5/); assert.match(d.said('tower')[0] ?? 'silent', /#698 of main 01a2b1d5 has waited/, 'the tower stands in for the lead'); assert.ok(d.logged.includes('wait-lead-unread'));
 });
+
+// sb lighter, part 3 (2027-01-02): "nothing to answer", it says, and 16 of 25 in 36 hours were answered by nothing.
+test('the reminder that work waits on an owner is a note for its next turn; the end of a wait still wakes its waiter', async () => {
+	const c = computer(); c.main(owner, [{ id: 1, uid: U, status: 'in_progress' }]); c.main(waiter, [{ id: 2, uid: W, status: 'pending', metadata: { waitsOn: `todo:${U}` } }]);
+	await c.look(); await c.look(16 * MIN);
+	const [reminder] = c.told.filter((m) => m.to === owner); assert.match(reminder!.text, /work is waiting on/); assert.equal(reminder!.calm, true);
+	c.main(owner, [{ id: 1, uid: U, status: 'completed' }]); await c.look(); await c.look();
+	const ends = c.told.filter((m) => m.to === waiter); assert.equal(ends.length, 1); assert.equal(ends[0]!.calm, undefined);
+});

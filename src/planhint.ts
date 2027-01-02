@@ -10,6 +10,7 @@ import { legacyDetails, snapshotScan } from "./todo.ts";
 // The planning rule at the moment it is missed (docs/specs/2026-11-26-plan-graph-jit.md; boss 2026-11-26 「sb 在派工當下送規則」): a coordinator or standing main whose `todo` create leaves it with open
 // todos and none names a graph gets planning.md §2 on that result, condensed from the file itself, so the wording has one source. Once, and once more only after its open todos named a graph
 // (or it had none open) and then again named none. main.md keeps only its pointer; nothing here reaches a member, a worker, a train, or a tower.
+// How to take work added mid-plan is said by `coordinating` section 6 alone (boss 2027-01-02, one voice per moment): nothing here tells a todo somebody added from one the main made for itself.
 //
 // The `coordinating` skill the same way (boss 1/1 「交接、壓縮 以後這種狀況會比較明顯」): the order to run it stood in the system prompt, and half the sessions that launched never read it. The first result that starts or hands out work
 // carries the whole file, unless it is in view since the last compaction. The branch is the only record: a compaction, a takeover or a new session leaves it without, and `/reload` changes nothing.
@@ -17,8 +18,8 @@ import { legacyDetails, snapshotScan } from "./todo.ts";
 /** The block's last line: what the main does with it. */
 export const PLAN_HINT_END = "Set the `graph` field on these todos.";
 const OPENING = "sb: your open todos name no graph. From planning.md:";
-/** The text of planning.md §2 the block leaves out, to stay near 1.2 KB: the capacity details, the worked example, and deferring. Each must be there: a cut that no longer matches is a file error. */
-const DROPPED = [" Run the rest within the unattended capacity budget.", " (boss or project rule; default 1, API-bound 0.25)", /^```json\n[\s\S]*?^```\n?/m, /^- Defer: .*\n?/m];
+/** The text of planning.md §2 the block leaves out: the weights and deferring. Each must be there: a cut that no longer matches is a file error. */
+const DROPPED = [" (boss or project rule; default 1, API-bound 0.25)", /^- Defer: .*\n?/m];
 
 /** One `## <n>.` section of planning.md, without its heading; a missing one is a file error. */
 function section(text: string, n: number): string {
@@ -71,19 +72,18 @@ function inView(branch: readonly Entry[], file: string, cwd: string): { seen: bo
 	return { seen: false, turn };
 }
 
-/** `kind`: this session's main kind now (none while it is no main or runs a tower run); `planning`: the folder of planning.md (its §1-§2 hold no integration blocks), or its text for a test, read at the moment the block is sent. */
+/** `kind`: this session's main kind now (none while it is no main or runs a tower run); `planning`: the folder of planning.md (its §2 holds no integration block), or its text for a test, read at the moment the block is sent. */
 export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefined, planning: string | (() => string)): void {
 	const scan = snapshotScan();
-	let armed = true, insertArmed = true, checked = false;
+	let armed = true, checked = false;
 	const checkSkill = (ctx: { ui: { notify(message: string, type: "warning"): void } }) => {
 		if (checked || !isCoordinatorDuty(kind())) return;
 		checked = true;
 		const commands = pi.getCommands?.(); if (commands && !commands.some((c) => c.source === "skill" && c.name === "skill:coordinating"))
 			ctx.ui.notify("sb: the `coordinating` skill is not installed, so planning has no skill to follow; dispatch still works.", "warning");
 	};
-	pi.on("session_start", (_event, ctx) => { armed = insertArmed = true; checked = false; checkSkill(ctx); });
+	pi.on("session_start", (_event, ctx) => { armed = true; checked = false; checkSkill(ctx); });
 	pi.on("before_agent_start", (_event, ctx) => checkSkill(ctx)); // includes a main promoted after startup
-	pi.on("input", ({ source }) => { if (source !== "extension") insertArmed = true; });
 	// pi runs the result hooks of one message's parallel calls before it stores any result: `sent` names the message that has the text on one of them.
 	let sent: string | undefined;
 	/** The text to add to this result; `true`: another result of the same message carries it. */
@@ -106,14 +106,9 @@ export function registerPlanHint(pi: ExtensionAPI, kind: () => string | undefine
 		const open = openOf(list), missing = open.length > 0 && !open.some((t) => t.graph);
 		if (!missing) armed = true;
 		if (!creates(event.input) || (event.details as { error?: string } | undefined)?.error) return [];
-		// A successful create allocates consecutive ids ending just before nextId, including a batch.
-		const firstNew = (snapshot as { nextId: number }).nextId - (Array.isArray(event.input.tasks) ? event.input.tasks.length : 1);
-		const insert = insertArmed && open.some((t) => t.id < firstNew && t.status === "in_progress");
-		if (!(armed && missing) && !insert) return [];
-		const doc = typeof planning === "string" ? readFileSync(join(planning, "planning.md"), "utf8") : planning(), texts: string[] = [];
-		if (armed && missing) { texts.push(planHint(doc, withSkill)); armed = false; }
-		if (insert) { texts.push("Follow the `coordinating` mid-plan insert step.\n" + section(doc, 5).replace(/\n- /g, "\n").replace(": - ", ":\n")); insertArmed = false; }
-		return texts;
+		if (!armed || !missing) return [];
+		armed = false;
+		return [planHint(typeof planning === "string" ? readFileSync(join(planning, "planning.md"), "utf8") : planning(), withSkill)];
 	};
 	pi.on("tool_result", (event, ctx) => {
 		const k = kind();

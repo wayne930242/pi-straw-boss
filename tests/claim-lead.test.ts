@@ -11,8 +11,8 @@ import { duty, Factory, MIN } from "./factory-world.ts";
 
 // Who else hears of claimed work that stands still (docs/specs/2026-12-24-claims.md, R4 and R6): the project's lead in its list, a fourth group; and where no lead is, the workspace's tower, for a second named wait that ran out.
 
-let w: Factory, lead: string[], tower: string[], seen: string[], mark: string;
-beforeEach(() => { w = new Factory(); lead = []; tower = []; seen = []; mark = ""; });
+let w: Factory, lead: string[], notes: boolean[], tower: string[], seen: string[], mark: string;
+beforeEach(() => { w = new Factory(); lead = []; notes = []; tower = []; seen = []; mark = ""; });
 afterEach(() => w.stopAll());
 const uid = (n: number) => `t_aaaaaaaaa${String.fromCharCode(97 + n)}`;
 const row = (id: number, state: ClaimRow["state"], age: number, more: Partial<ClaimRow> = {}): ClaimRow => ({ id, uid: uid(id), name: `MP-${id}`, since: w.now - age, state, claimed: true, ...more });
@@ -22,7 +22,7 @@ async function tick(took = true) {
 	let done = false;
 	const stop = startCap({ stateDir: w.stateDir, now: () => w.now, log: () => {}, run: w.herdr.runFor("wA:p1"), sessions: async () => await w.broker.sessionList() as never, unattended: () => false, monitorPanes: () => new Set(), watches: () => [], allies: () => [],
 		towers: () => ({ status: () => [{ workspace: "wA", id: "tower-wA" }], head: { status: () => undefined }, runs: { notice: (to: string, text: string, key: string) => { if (text.includes("asked twice")) seen.push(`${to}|${text}`); if (text.includes("ran out")) (tower.push(`${to}|${text}`), mark = key); return took; } } }) as never,
-		tellSession: async (id, line) => { if (id === "lead" && line.startsWith("Project")) lead.push(line); return took ? "delivered" : false; }, over: { pool: async () => { done = true; } } });
+		tellSession: async (id, line, _kind, o) => { if (id === "lead" && line.startsWith("Project")) { lead.push(line); notes.push(o?.noWake === true); } return took ? "delivered" : false; }, over: { pool: async () => { done = true; } } });
 	try { await until(() => done, "capacity tick"); } finally { stop?.(); }
 }
 const CLAIMED = (rows: string) => [`Project acme (+ new):`, `claimed, not worked: ${rows}`, "sb asks each of these mains itself which it keeps, and gives back to the pool what gets no answer for a day. Step in where a second wait ran out, a link cannot be read, or a main keeps work twice without a change: give it to another main, or bring it to the boss."].join("\n");
@@ -42,6 +42,20 @@ test("R4: the lead's list has a fourth group, with each main's claimed todos and
 	cap(main.id, []); cap(box.id, []); w.now += 31 * MIN; await tick();
 	assert.equal(lead.length, 2, "what moved again is no news");
 	assert.deepEqual(tower, [], "a project with a lead: the tower hears nothing");
+});
+
+// sb lighter, part 3 (2027-01-02): one main that waited for a Sunday was told as new six times in a night, and its lead had nothing to do each time.
+test("a main that only waits is a note for the lead, which starts no turn, once a day; one that is done wakes the lead", async () => {
+	const { main } = await w.pair(), other = await w.tab("other", 3);
+	const waits = (open = 1) => cap(main.id, [], { open, updated: w.now - 2 * HOUR, todos: [{ id: 1, subject: "one", ...(open === 1 ? { until: w.now + 9 * DAY } : {}) }] });
+	cap(other.id, []); waits(); await tick();
+	assert.match(lead[0]!, /waiting: \+"main"/); assert.deepEqual(notes, [true]);
+	waits(9); w.now += 31 * MIN; await tick(); waits(); w.now += 31 * MIN; await tick();
+	assert.equal(lead.length, 1, "a turn of it in between is no news");
+	cap(other.id, [], { open: 0, updated: w.now - 2 * HOUR, todos: [] }); await tick();
+	assert.match(lead[1]!, /done: \+"other" \(other\)\nwaiting: "main"/); assert.deepEqual(notes, [true, false]);
+	waits(9); w.now += DAY; await tick(); waits(); await tick();
+	assert.match(lead[2]!, /waiting: \+"main"/); assert.equal(notes[2], true, "a day later it is said again");
 });
 
 test("R4: a rotation does not put a main on the lead's list again, a list nobody took comes again, and a long one is cut", async () => {

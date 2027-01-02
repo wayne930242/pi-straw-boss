@@ -34,6 +34,13 @@ test("the real engine registers subagent, subagent_cancel, subagent_resume, suba
 	for (const dropped of Object.keys(DROPPED_PARAMS.subagent!)) assert.ok(!props.includes(dropped), dropped);
 	assert.deepEqual(Object.keys((w.tool("subagent_resume").parameters as { properties: object }).properties).sort(), ["autoExit", "item", "message", "name", "sessionPath", "topicOverride"], "a resume is judged by the topic gate too, so it takes the boss's words as a launch does");
 	assert.doesNotMatch(w.tool("subagent").description ?? "", /worktree|Core|persistent/i);
+	// sb lighter, part 4 (2027-01-02; measured): 3,199 characters with Maestro's own words, the longest tool a coordinator carries.
+	const launch = w.tool("subagent"), chars = (launch.description ?? "").length + JSON.stringify(launch.parameters).length;
+	assert.ok(chars <= 2_260, `subagent holds ${chars} characters`);
+	const said = (launch.parameters as unknown as { properties: Record<string, { description?: string; enum?: string[] }> }).properties;
+	assert.deepEqual(said.thinking!.enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+	for (const [field, rule] of [["model", /task:<category>.*models\.agents.*parent/], ["thinking", /overrides task category, role and parent.*solutionSpace/], ["solutionSpace", /not the work itself/], ["interactive", /does not wake you/], ["topicOverride", /needs none/], ["review", /board_read thread/]] as const) assert.match(said[field]!.description!, rule, field);
+	assert.match(launch.description ?? "", /Do not poll or guess it.*fresh child with the original brief/);
 });
 
 test("cancel by name withdraws only an unstarted ticket of this main, handing a live grant to the next eligible ticket", async () => {
@@ -74,7 +81,10 @@ test("the registered launch rules point to the authenticated catalog returned by
 	assert.match(guidelines, /subagents_list/);
 	assert.match(guidelines, /Run coordinating; brief by agent-terse/);
 	assert.match(guidelines, /Accept each result by coordinating section 5/);
-	assert.doesNotMatch(guidelines, /authoring family|For non-review work/);
+	assert.doesNotMatch(guidelines, /authoring family|For non-review work|clamped per candidate|Omitting model uses|separator row/);
+	assert.match(guidelines, /<task>-<role>\[-n\][^]*only plan, research, ui, api, build, test, review, browser, security, perf, merge\. Leave existing names unchanged[^]*\| name \| agent kind \| role \| model \| worktree \|`, one row per child \(worktree `none` when there is none\)[^]*each name in prompts, handoffs, and results/);
+	assert.match(guidelines, /Children do not push, merge, deploy, or launch further agents unless their task allows it/);
+	assert.ok(guidelines.length <= 1_329, `the launch rules hold ${guidelines.length} characters`);
 	assert.doesNotMatch(JSON.stringify(w.tool("subagent").parameters), /different authenticated model family/);
 	const result = await w.tool("subagents_list").execute("list", {}, undefined, undefined, w.ctx) as { content: { text: string }[]; details: { agents: unknown[] } };
 	assert.ok(Array.isArray(result.details.agents));

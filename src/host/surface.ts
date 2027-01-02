@@ -39,16 +39,47 @@ export const DROPPED_PARAMS: Readonly<Record<string, Readonly<Record<string, str
 };
 
 export const SUBAGENT_DESCRIPTION =
-	"Launch a Pi subagent in a Herdr split pane. It runs one task, exits when done, and its result arrives later as a new message. " +
-	"Send follow-up work to a fresh child with the original brief. " +
-	"Do not poll or guess the result; end the turn or do other independent work.";
+	"Launch a Pi subagent in a split pane for one task; its result arrives later as a new message. " +
+	"Do not poll or guess it: end the turn or do other independent work. Follow-up work goes to a fresh child with the original brief.";
 export const RESUME_DESCRIPTION =
 	"Resume a saved subagent session in a new Herdr split pane: continue it for state only it holds, such as its question's answer or a rescue. " +
 	"The call returns at once and the result arrives later as a message. Do not poll for it.";
 
+/** Maestro's parameters in sb's words: every main carries them on every turn. */
 const REWORDED: Record<string, string> = {
-	cwd: "Working directory of the child. Defaults to this session's.",
-	model: "Exact authenticated provider/model-id, a comma-separated fallback list, or task:<category> as the whole value. Omitting uses the role's model, then the configured models.agents entry and models.default, then the parent model.",
+	name: "Short label.",
+	task: "The brief.",
+	agent: "Role (see subagents_list). Omit for a bare agent.",
+	systemPrompt: "Role text of a bare agent; a named one keeps its own.",
+	cwd: "Defaults to this session's.",
+	model: "Exact provider/model-id, comma-separated fallbacks, or task:<category> alone. Omit: the role's, then configured models.agents and models.default, then the parent's.",
+	thinking: "Within the model's range; overrides task category, role and parent. low: mechanical, medium: ordinary, high+: hard. Omit: those, or an extension's choice from solutionSpace.",
+	solutionSpace: "One or two sentences on how open the work is, not the work itself: the fix or design is given, or which causes or designs remain open. An extension can choose thinking from it.",
+	skills: "Comma-separated; overrides the role's.",
+	tools: "Comma-separated; overrides the role's.",
+	fork: "true copies this conversation into the child, false starts it fresh. Omit: the role's session-mode.",
+	interactive: "True when the user drives the child in its pane: its stall or recovery does not wake you. Omit: the role's setting, else the opposite of its auto-exit.",
+};
+/** Maestro's launch rules in sb's words: what `coordinating` or the tool's own fields say goes, and a rule this does not know stays as it is. */
+function launchRule(rule: string): string[] {
+	if (rule.startsWith("Act as the coordinator.")) return ["Run coordinating; brief by agent-terse."];
+	if (rule.startsWith("Omitting model uses")) return []; // the fields `model` and `thinking`
+	return [rule
+		.replace("Review each result or worktree yourself (diff against the reported base, run the relevant tests).", "Accept each result by coordinating section 5.")
+		.replace("For non-review work, prefer the configured task-category shortlists below.", "Prefer the configured task-category shortlists in subagents_list.")
+		.replace(/ Omit thinking on task:<category> only when that category has configured thinking, .*?when no category thinking is set\./, " Omit thinking on task:<category> only when that category has configured thinking or you pass solutionSpace.")
+		.replace(" Use exact IDs for reviews when the authoring family is known.", "")
+		.replace("Without configured model or thinking defaults, omitted fields inherit the parent runtime; this is a discouraged fallback for orchestrated children.", "Nothing configured and nothing given: the child inherits your model and thinking. Avoid that.")
+		.replace("Before launching a new group of subagents, choose a short task slug and name each new child <task>-<role>[-n], for example login-api or login-test2. Use only plan,", "Name each child of a new group <task>-<role>[-n], such as login-api or login-test2; roles: only plan,")
+		.replace("or merge as roles; leave existing names unchanged.", "merge. Leave existing names unchanged.")
+		.replace("print a markdown table with the header row `| name | agent kind | role | model | worktree |`, the separator row `|---|---|---|---|---|`, and one row per child", "print the markdown table `| name | agent kind | role | model | worktree |`, one row per child")];
+}
+/** One of several words, as an `enum`: Maestro's union of literals says the same in twice the characters. */
+const oneOf = (v: Record<string, unknown>): Record<string, unknown> => {
+	const words = Array.isArray(v.anyOf) ? v.anyOf.map((x: { const?: unknown }) => x.const) : [];
+	if (!words.length || !words.every((w) => typeof w === "string")) return v;
+	const { anyOf: _union, ...rest } = v;
+	return { ...rest, type: "string", enum: words };
 };
 
 interface Schema { properties?: Record<string, Record<string, unknown>>; required?: string[] }
@@ -58,7 +89,7 @@ const TOPIC_OVERRIDE = Type.Optional(Type.String({ description: "Optional audit 
 /** The schema without the dropped parameters (the model never sees them), the rest as Maestro wrote it. Symbol keys (TypeBox's kind) are kept. */
 export function simpleSchema<T extends object>(schema: T, dropped: readonly string[]): T {
 	const s = schema as T & Schema;
-	const properties = Object.fromEntries(Object.entries(s.properties ?? {}).filter(([k]) => !dropped.includes(k)).map(([k, v]) => [k, REWORDED[k] ? { ...v, description: REWORDED[k] } : v]));
+	const properties = Object.fromEntries(Object.entries(s.properties ?? {}).filter(([k]) => !dropped.includes(k)).map(([k, v]) => [k, REWORDED[k] ? { ...oneOf(v), description: REWORDED[k] } : v]));
 	return { ...s, properties, ...(s.required ? { required: s.required.filter((k) => !dropped.includes(k)) } : {}) };
 }
 
@@ -155,10 +186,7 @@ export function simpleApi(pi: ExtensionAPI, deps: SimpleDeps): ExtensionAPI {
 		if (launch && promptGuidelines?.length) {
 			// Maestro's buildSubagentRoutingGuidelines puts the catalog last. session_start re-registers this tool with the scoped catalog.
 			modelCatalog = promptGuidelines.at(-1);
-			promptGuidelines = promptGuidelines.slice(0, -1).map((rule) => rule.startsWith("Act as the coordinator.") ? "Run coordinating; brief by agent-terse." : rule
-				.replace("Review each result or worktree yourself (diff against the reported base, run the relevant tests).", "Accept each result by coordinating section 5.")
-				.replace("For non-review work, prefer the configured task-category shortlists below.", "Prefer the configured task-category shortlists in subagents_list.")
-				.replace(" Use exact IDs for reviews when the authoring family is known.", ""));
+			promptGuidelines = promptGuidelines.slice(0, -1).flatMap(launchRule);
 			promptGuidelines.push("When choosing a model, call subagents_list for authenticated IDs and task-category shortlists.");
 		}
 		const execute: ToolDefinition["execute"] = async (id, params, signal, onUpdate, ctx) => {

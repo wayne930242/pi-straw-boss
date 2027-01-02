@@ -272,9 +272,10 @@ async function fromBook(deps: CarToolDeps, ticket: string, fits: (app: string | 
 
 const FIRST_LOOK_MS = 3_000;
 
-/** The tool of a train and of the integrator. Registered when the session has joined the net, unless the merge train is off. `callTower` is this session's `blocked` call to its tower, for a returned car whose notice the server lost (carwait.ts). */
-export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link: ReturnType<typeof carLink>, callTower: (text: string) => Promise<unknown>) {
+/** The tool of a train and of the integrator. Registered when the session has joined the net, unless the merge train is off; only `byHand`, who sets cars, carries its text, and any other main finds it by search (its `restart` list). `callTower` is this session's `blocked` call to its tower, for a returned car whose notice the server lost (carwait.ts). */
+export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link: ReturnType<typeof carLink>, callTower: (text: string) => Promise<unknown>, byHand: () => boolean) {
 	const { pi, s, cfg } = kit, { client } = link;
+	const show = () => { if (registered && byHand() && !pi.getActiveTools().includes("train_car")) pi.setActiveTools([...pi.getActiveTools(), "train_car"]); };
 	let registered = false, joined = false, stamp: string | undefined;
 	// The project's apps.json (the one `hasIntegrationApp` reads: its main checkout's, or the project's above a submodule's folder; appsconfig.ts) is stat'ed at each run's start (docs/specs/2026-12-06-integration-advisor.md B.1): when it moved, `carApp` is read again, and a session whose project turned an app's
 	// integration on gets the tool at that run, with no /reload. Turning it off keeps the tool, whose calls `noTrainRefusal` refuses.
@@ -314,31 +315,32 @@ export function trainCarTool(kit: Kit, guard: () => TrainGuard | undefined, link
 			returns: { add: (wait) => { watch.add(wait); look(FIRST_LOOK_MS); } },
 		};
 		pi.registerTool({
-			name: "train_car", label: "train_car",
+			name: "train_car", label: "train_car", exposure: "deferred",
 			description: "Set a car's fate. sb notifies its coordinator; never send it yourself. Integrator: received with train and departs, or returned with reason. Train (or receiving integrator once gone): returned, dropped with round, reason and evidence, or landed after every required target's deploy-verify passes this round. Disambiguate a ticket with app or head. Startup failed before work? Change no cars. Train: call_tower blocked, reply false twice: cause first, then exactly abort-before-assembly. Original integrator: only once fixed and idle, call_tower shared once with retry-before-assembly: <full old session id> on its own line before the unchanged manifest.",
 			parameters: Type.Object({
-				car: Type.Optional(Type.String({ description: "The car's first ticket: the first of the slip's tickets:, not the slip's car: (which names the car's app). Every state needs it; restart does not." })),
-				state: Type.Union([...CAR_STATES.map((x) => Type.Literal(x)), Type.Literal("restart")], { description: "A car's state to set, or restart: list the car slips the sb server held before its last restart that name you (a private resend list, not facts)." }),
-				app: Type.Optional(Type.String({ description: "The car's app (the slip's car:), when its ticket is on two cars." })),
-				head: Type.Optional(Type.String({ description: "The car's head (the slip's head:, 40 hex), when its ticket is on two cars." })),
+				car: Type.Optional(Type.String({ description: "The first of the slip's tickets:, not its car: (the app). Every state needs it; restart does not." })),
+				state: Type.String({ enum: [...CAR_STATES, "restart"], description: "The state to set, or restart: list the slips naming you that sb held before its last restart (a private resend list, not facts)." }),
+				app: Type.Optional(Type.String({ description: "The slip's car:, when the ticket is on two cars." })),
+				head: Type.Optional(Type.String({ description: "The slip's head: (40 hex), when the ticket is on two cars." })),
 				project: Type.Optional(Type.String({ description: "Integrator only, when no train todo names the project yet." })),
 				train: Type.Optional(Type.String({ description: "received: the train's code, YYYY-MM-DD-<letters>." })),
-				carrier: Type.Optional(Type.String({ description: "landed, dropped: the code of the train that actually carried this head when it differs from the receipt." })),
+				carrier: Type.Optional(Type.String({ description: "landed, dropped: the train that actually carried this head, when not the receipt's." })),
 				departs: Type.Optional(Type.String({ description: "received: the departure conditions in words." })),
-				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). For landed without a release, replaces version." })),
-				round: Type.Optional(Type.Number({ description: "dropped: the round the car is dropped from." })),
-				evidence: Type.Optional(Type.String({ description: "dropped: the path of the failing log or review finding." })),
+				reason: Type.Optional(Type.String({ description: "Why (≤600 characters; quote refusals). landed without a release: in place of version." })),
+				round: Type.Optional(Type.Number({ description: "dropped: from which round." })),
+				evidence: Type.Optional(Type.String({ description: "dropped: path of the failing log or review finding." })),
 				notDeployed: Type.Optional(Type.Object({ steps: Type.Array(Type.Union([Type.Integer({ minimum: 1 }), Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z]{1,2}#[1-9][0-9]*$" })])), evidence: Type.String() }, { description: "No release: receiving integrator after train exit only. List all mislabeled step IDs (train#id for collisions) and the evidence file." })),
 				version: Type.Optional(Type.String({ description: "landed: exact shipped version read on every target." })),
-				commit: Type.Optional(Type.String({ description: "landed: 40-hex commit containing the car head on the remote base." })),
+				commit: Type.Optional(Type.String({ description: "landed: 40-hex commit on the remote base containing the car head." })),
 			}),
 			execute: async (_id, params, _signal, _update, ctx) => {
 				const out = await trainCar(deps, params as CarParams, ctx as unknown as CarCtx);
 				return { content: [{ type: "text", text: out.text }], details: out.details };
 			},
 		});
+		show();
 	};
-	return () => { joined = true; add(); };
+	return Object.assign(() => { joined = true; add(); }, { /** A main that became the integrator has it at once. */ show });
 }
 
 const CHECK_MS = 15_000;

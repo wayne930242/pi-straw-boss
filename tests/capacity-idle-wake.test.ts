@@ -57,8 +57,16 @@ test("a confirmed red drop wakes the idle owners of ready work, not their towers
 	w.cap("ToC", [tasks[1]]); // answered and changed its list
 	w.restart(); await w.tick("amber"); await w.tick("green");
 	assert.equal(w.messages.length, 3, "no repeat after an answer, a restart or amber -> green");
+	w.cap("ToC", [tasks[1], { id: 3, status: "pending", subject: "new" }]);
 	await w.tick("red"); await w.tick("green");
-	assert.equal(w.messages.length, 6, "a second real drop inside the normal notice throttle is a new wake");
+	assert.deepEqual(w.messages.slice(3).map(([s]) => s), ["ToC"], "a second drop wakes the main whose ready work changed; the others were told of just this work");
+	w.restart(); await w.tick("red"); await w.tick("green"); assert.equal(w.messages.length, 4, "nor after a restart");
+});
+
+test("the end of a red is told again of the same ready work after a day", async t => {
+	const w = world(t); w.main("one"); const ends = () => w.messages.filter(([, text]) => text.startsWith("capacity recovered")).length;
+	await w.tick("red"); await w.tick("green"); await w.tick("red"); await w.tick("green"); assert.equal(ends(), 1);
+	await w.tick("red"); w.clock.advance(24 * 60 * MIN); w.mains[0]!.entryUpdated = w.clock.now(); w.cap("one", tasks); await w.tick("red"); await w.tick("green"); assert.equal(ends(), 2);
 });
 
 test("restarting while red keeps the gate closed before and after sampling; a real drop wakes once", async t => {

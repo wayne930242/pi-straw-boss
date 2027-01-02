@@ -42,7 +42,7 @@ test("the block is planning.md §1 and §2 condensed from the file: every graph 
 
 test("a planning.md that lost a section or a cut text is a file error, not a silent block", () => {
 	assert.throws(() => planHint(PLANNING.replace("## 2. Write the plan as todos", "## Two")), /no section 2/);
-	assert.throws(() => planHint(PLANNING.replace("Run the rest within the unattended capacity budget.", "")), /no longer hold/);
+	assert.throws(() => planHint(PLANNING.replace("default 1, API-bound 0.25", "")), /no longer hold/);
 });
 
 test("a main's first create with no graph gets the block once; the next create does not", () => {
@@ -82,23 +82,14 @@ test("once more only after the open todos named a graph and then again named non
 	assert.equal(w.todo({ action: "create", subject: "e" }, [plain(4), plain(5)]), undefined);
 });
 
-test("a create during existing work carries §5 once per boss input, independent of graph advice", () => {
+// sb lighter, part 1 (boss 2027-01-02): a main's own follow-up todo got the insert text too, and `coordinating` section 6 says the same.
+test("a create during existing work adds nothing, whatever the boss typed before it: how to take an insert is `coordinating`'s", () => {
 	for (const kind of ["coordinator", "standing"]) {
 		const w = world(kind), running = { ...graphed(1), status: "in_progress" };
-		assert.equal(w.todo(create, [running]), undefined, "the todo created by this call does not count");
-		const block = w.todo(create, [running, plain(2)])?.[0];
-		assert.ok(block?.includes("`coordinating` mid-plan insert step"));
-		assert.ok(block?.includes("boss_rename"));
-		assert.ok(block?.includes("workers, worktrees and todos proceed with a notice. Only the tower can confirm or widen your topic."), "§5 names the topic gate as it is"); // docs/specs/2026-11-30-topic-mains.md
-		assert.ok(block?.includes("`call_tower` `why: route`"), "and how to send the work");
-		assert.ok(Buffer.byteLength(block!) <= 1200);
-		w.input("extension");
-		assert.equal(w.todo(create, [running, plain(2), plain(3)]), undefined);
-		w.input("interactive");
-		assert.deepEqual(w.todo(create, [running, plain(2), plain(3), plain(4)]), [block]);
-		assert.equal(world(kind).todo({ action: "create", tasks: [{subject: "a"}, {subject: "b"}] }, [running, plain(2)]), undefined);
+		for (const source of ["interactive", "extension"]) { w.input(source); assert.equal(w.todo(create, [running, plain(2)]), undefined, `${kind}, ${source}`); }
 	}
-	for (const kind of [undefined, "member", "worker", "train", "integrator", "tower"]) assert.equal(world(kind).todo(create, [{ ...graphed(1), status: "in_progress" }, plain(2)]), undefined);
+	assert.doesNotMatch(PLANNING, /mid-plan/);
+	assert.match(PLANNING, /Workers, worktrees and todos there proceed with a notice\. Only the tower can confirm or widen your topic\./); // docs/specs/2026-11-30-topic-mains.md
 });
 
 test("no member, worker, integrator, train, or tower gets it", () => {

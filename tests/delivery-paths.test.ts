@@ -133,7 +133,7 @@ test("MIDRUN4-F010 (I4): each send of a run's tools that settles an event carrie
 });
 
 /** The schema of each tool `SEND_ARGS` names, as the model is given it: a tower run's `call_tower` (which may leave `why` out). */
-const SCHEMAS: Record<keyof typeof SEND_ARGS, { properties: Record<string, { type?: string; anyOf?: { const?: unknown }[] }> }> = { tower_send: towerSendParameters(), tower_reply: towerReplyParameters(), call_tower: callTowerParameters(true), head_tower_send: headSendParameters() };
+const SCHEMAS: Record<keyof typeof SEND_ARGS, { properties: Record<string, { type?: string; enum?: unknown[] }> }> = { tower_send: towerSendParameters(), tower_reply: towerReplyParameters(), call_tower: callTowerParameters(true) as never, head_tower_send: headSendParameters() };
 /** Each tool's send with one argument set: the base arguments of a send that settles the run's turn, the argument added. */
 const WITH: Record<keyof typeof SEND_ARGS, (h: ReturnType<typeof hostOf>, arg: Record<string, unknown>) => Promise<unknown>> = {
 	tower_send: (h, arg) => runTool(h.host, "local", "tower_send", { message: "A", workspace: "wB", ...arg }, { turn: TURN }),
@@ -142,8 +142,8 @@ const WITH: Record<keyof typeof SEND_ARGS, (h: ReturnType<typeof hostOf>, arg: R
 	call_tower: (h, arg) => runTool(h.host, "local", "call_tower", { message: "A", workspace: "wB", ...("route" in arg ? { why: "route" } : {}), ...arg }, { turn: TURN }),
 	head_tower_send: (h, arg) => headTool(h.head, "tower_send", { workspace: "Beta", message: "A", ...arg }, { turn: TURN }),
 };
-/** Two values an argument can take, read off its schema: a boolean's two, the first two literals of a union, two ask ids for text. */
-const twoOf = (p: { type?: string; anyOf?: { const?: unknown }[] }): unknown[] => (p.type === "boolean" ? [false, true] : p.anyOf ? p.anyOf.slice(0, 2).map((x) => x.const) : p.type === "string" ? ["H1", "H2"] : []);
+/** Two values an argument can take, read off its schema: a boolean's two, the first two words of an enum, two ask ids for text. */
+const twoOf = (p: { type?: string; enum?: unknown[] }): unknown[] => (p.type === "boolean" ? [false, true] : p.enum ? p.enum.slice(0, 2) : p.type === "string" ? ["H1", "H2"] : []);
 
 test("MIDRUN5-F010 (I4): every argument of a settling send is named with what it is to the delivery id, read off the tool's schema, and each flag of the header is in the id", async () => {
 	for (const [tool, schema] of Object.entries(SCHEMAS) as [keyof typeof SEND_ARGS, (typeof SCHEMAS)[keyof typeof SEND_ARGS]][]) {

@@ -5,9 +5,9 @@ import type { WaitDelivery } from './waitwatch.ts';
 // its own receipt: a message that did not arrive is tried again at the next look, with what is new by then.
 
 /** One fact of a line. `quiet`: only for a main that is there, never for a tower in its place. */
-export interface Note { key: string; text: string; /** The same fact as a sentence of its own, behind another one; without it the line goes on with "It". */ next?: string; quiet?: true; done(): void }
+export interface Note { key: string; text: string; /** The same fact as a sentence of its own, behind another one; without it the line goes on with "It". */ next?: string; quiet?: true; /** It asks nothing at once: with nothing else to say it starts no turn, and is read with the next. */ calm?: true; done(): void }
 interface Line { /** Which wait it is about, and what a fact after the first calls it. */ of: string; role: string; notes: Note[] }
-interface Box { send(delivery: WaitDelivery, text: string, id: string): Promise<boolean>; here(delivery: WaitDelivery): boolean; lines: Map<string, Line>; /** For a main that is not there. */ tower?(delivery: WaitDelivery, text: string, id: string): Promise<boolean>; name: string }
+interface Box { send(delivery: WaitDelivery, text: string, id: string, calm: boolean): Promise<boolean>; here(delivery: WaitDelivery): boolean; lines: Map<string, Line>; /** For a main that is not there. */ tower?(delivery: WaitDelivery, text: string, id: string): Promise<boolean>; name: string }
 const idOf = (notes: readonly Note[]) => `wait-${createHash('sha256').update(notes.map((n) => n.key).sort().join('\n')).digest('hex').slice(0, 32)}`;
 
 /** `absent`: why a main is not there, in a tower's words. */
@@ -25,7 +25,7 @@ export function waitBox(towerOf: (session: string) => string | undefined, absent
 		/** `of`: the wait, which begins its line. */
 		main(session: string, role: string, of: string, note: Note, now: number, keys: string[] = [note.key]) {
 			for (const key of keys) queued.set(key, now);
-			put(session, () => ({ name: session, here: (d) => d.live.has(session), send: (d, text, id) => d.tell(session, text, id), tower: (d, text, id) => d.tower(towerOf(session), text, `${id}-tower`) }), role, of, note);
+			put(session, () => ({ name: session, here: (d) => d.live.has(session), send: (d, text, id, calm) => d.tell(session, text, id, ...(calm ? [true as const] : [])), tower: (d, text, id) => d.tower(towerOf(session), text, `${id}-tower`) }), role, of, note);
 		},
 		/** What only a tower can act on. `first`: a tower that is asked before the workspace's own. */
 		tower(workspace: string | undefined, note: Note, now: number, first?: { id: string; tell(text: string, id: string): Promise<boolean> | undefined }) {
@@ -41,7 +41,7 @@ export function waitBox(towerOf: (session: string) => string | undefined, absent
 					if (!notes.length) continue;
 					const lines = some.map((r) => r.of + r.notes.map((n, i) => (i && r.of ? n.next ?? ` It${n.text}` : n.text)).join('')), body = lines.length === 1 ? `sb: ${lines[0]}` : `sb: ${lines.length} notices about waits, one line each:\n${lines.map((x) => `- ${x}`).join('\n')}`;
 					try {
-						if (!(await (here ? box.send(delivery, body, idOf(notes)) : box.tower!(delivery, `${role} ${box.name} ${absent(box.name)}. ${body}`, idOf(notes))))) continue;
+						if (!(await (here ? box.send(delivery, body, idOf(notes), notes.every((n) => n.calm)) : box.tower!(delivery, `${role} ${box.name} ${absent(box.name)}. ${body}`, idOf(notes))))) continue;
 						for (const n of notes) n.done();
 						await save();
 					} catch (error) { failed(box.name || 'tower', error); }

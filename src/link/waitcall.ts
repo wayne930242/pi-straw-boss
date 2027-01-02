@@ -30,7 +30,7 @@ export function prepareTowerCall<T>(args: T): T {
 /** `call_tower`'s parameters: `towerCall` (a tower's call, which may leave `why` out). The server's runtools.ts `SEND_ARGS` names what each is to a delivery id. */
 export const callTowerParameters = (towerCall: boolean) => {
 	// A main says why it calls (required); a tower's call is a blocked one, so it may leave it out and the header says unspecified.
-	const whyType = Type.Union([Type.Literal("milestone"), Type.Literal("shared"), Type.Literal("blocked"), Type.Literal("route"), Type.Literal('help')]);
+	const whyType = Type.Unsafe<"milestone" | "shared" | "blocked" | "route" | "help">(Type.String({ enum: ["milestone", "shared", "blocked", "route", "help"] }));
 	const whyField = towerCall ? Type.Optional(whyType) : whyType;
 	return Type.Object({
 		message: Type.Optional(Type.String({ description: 'Required except help. Forward whole slips/manifests verbatim. linkWait note/done/declined goes verbatim to device.' })),
@@ -45,7 +45,7 @@ export const callTowerParameters = (towerCall: boolean) => {
 		}, { description: 'Only this device can act.' })),
 		linkWait: Type.Optional(Type.Object({
 			id: Type.String(),
-			state: Type.Union([Type.Literal("taken"), Type.Literal("note"), Type.Literal("done"), Type.Literal("declined"), Type.Literal("escalated")], { description: 'taken: own it; escalated: leave to boss.' }),
+			state: Type.Unsafe<"taken" | "note" | "done" | "declined" | "escalated">(Type.String({ enum: ["taken", "note", "done", "declined", "escalated"], description: 'taken: own it; escalated: leave to boss.' })),
 		}, { description: 'On yours, note only. done/declined close.' })),
 		standing: Type.Optional(Type.Object({
 			device: Type.String(), main: Type.Optional(Type.String()), what: Type.Optional(Type.String()),

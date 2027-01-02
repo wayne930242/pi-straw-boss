@@ -10,15 +10,12 @@ Coordinators run the `coordinating` skill. This file binds its seams for sb.
 
 Plan record: one todo per task. A quick scout needs no todo.
 
-- `subject`: the promised outcome. `owner`: the subagent's name, or `self`.
-- `description`: app, parallel writer's worktree branch, anchor and tester, exact artifact path for dependents.
-- `blockedBy`: tasks supplying required output or landed changes. Run the rest within the unattended capacity budget.
-- `graph`: exact name from `coordinating` section 1.
-- `check`: commands and verdicts (`visual`, `review`, or `acceptance`); a design task needs the person's `visual` verdict. `points`: budget weight (boss or project rule; default 1, API-bound 0.25). `metadata.checkpoint`: `own` or checkpoint todo ID.
+Each part as `coordinating` section 2 names it:
 
-```json
-{"subject":"Parser branch ready","check":{"commands":["npm test"]},"points":1,"metadata":{"checkpoint":"own"}}
-```
+- `subject`: Outcome. `owner`: the subagent's name, or `self`. `blockedBy`: Dependencies.
+- `description`: Detail, with the worktree branch, anchor and tester.
+- `graph`: exact name from `coordinating` section 1.
+- `check`: commands and verdicts (`visual`, `review`, or `acceptance`). `points`: budget weight (boss or project rule; default 1, API-bound 0.25). `metadata.checkpoint`: `own` or checkpoint todo ID.
 - Defer: `metadata.waitsOn` only: a link (`car:`, `todo:`, own `loop:`), or `timer` or a name with `metadata.until` (ISO; name: 7 days at most). It silences notices and reopens a closed tab. Claimed work on a bare name counts as unworked after a day.
 
 ## 3. Checkpoints
@@ -38,7 +35,6 @@ For `integration.accept`, record the boss's nod per the project skill's `## Acce
 - Shared machine or database: join its line when work is ready, with a range and a cap; `--after <entry>` when it needs other work, `--at 08:00` only for an outside limit (boss, customer, deployment window): `node <this folder>/../dist/server/cli.mjs turn run --line <name> --what <text> --est 10-20m --cap 30m -- PROGRAM` in `MonitorCreate`; work that is no single command: `turn join`.
 - Escalation route: `call_tower` with `why` `blocked`, `milestone`, `shared`, or `route`.
 
-## 5. When the boss adds work mid-plan
+## 5. Work outside the topic
 
-- Outside your topic: workers, worktrees and todos proceed with a notice. Only the tower can confirm or widen your topic. Hand off work with `call_tower` `why: route`. Whoever takes it gets it as a todo with your words and its `check:` line. A tower's dispatch offer is work for this plan only if your topic's scope fits: claim it, else return it with why.
-- Use `boss_rename` if the tab's focus changes.
+Workers, worktrees and todos there proceed with a notice. Only the tower can confirm or widen your topic.

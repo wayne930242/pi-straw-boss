@@ -367,7 +367,7 @@ export function createCapWatch(d: CapDeps, initialPressure?: Pressure | null) {
 				if (!next.has(`quota:${id}@`) && (rows.has(id) || allyMains.has(id) || now - seen >= 24 * 3600_000)) delete sent[k];
 			}
 			const recoveries = recoveryEvents(dev, bySession, Boolean(held), sent, woken);
-			for (const e of recoveries) if (wakes < WAKES_A_LOOK && (await send(e, now))) (recovered(sent, e.key), wakes++);
+			for (const e of recoveries) if (wakes < WAKES_A_LOOK && (await send(e, now))) (recovered(sent, e.key, dev), wakes++);
 			// Whatever woke a resting main in this look is the wake of its stretch.
 			for (const r of dev.mains) if (woken.has(r.session) && r.basis !== undefined && sent[NOTICE + r.session] !== now) noted(r);
 			active = next;
