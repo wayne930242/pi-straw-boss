@@ -7,8 +7,10 @@ export interface PauseCondition {
 	by: 'time' | 'work' | 'check' | 'answer';
 	/** With `time`, when it comes back; else the latest time. Once it has passed, the row's `overdue` or `status` says what it waits for now. */
 	until: number;
-	/** `work` alone: what it waits for, each in words: a todo or an item by its subject, a car by its tickets or its branch, and what nothing here names by the main's own todo that waits on it. Never a bare sha or uid. Without one, the row's `why` says it in the main's words. */
+	/** `work` alone: what it waits for, each in words: a todo or an item by its subject, a car by its tickets or its branch. Never a bare sha or uid. With none of the three, the row's `why` says it in the main's words. */
 	on?: string[];
+	/** The trains it waits for, by their codes. */ trains?: string[];
+	/** What nothing here names: the main's own todos that wait for it. None of them is what it waits for. */ unnamed?: string[];
 }
 /** What was met while his pause lay over it. It woke nothing and is told at 繼續, each once. `what`: `time` (the work's own date came), `message`, `answer` (to its card), `<link> <state>` with a state of
  * `landed`, `dropped`, `returned`, `ambiguous` or `unmet` (nothing here can end it), with the pool item before the link where the wait is a posted item's; else sb's words in English. `name`: the subject behind the link, given by a look alone. */
@@ -61,7 +63,7 @@ export interface Away { rows: AwayRow[]; needs: AwayRow[]; closed: ClosedRow[]; 
 export interface AwayLook extends Partial<ParkLine> {
 	kind: 'parked' | 'closed'; state?: AwayRow['state']; by?: AwayRow['by']; session: string; name: string; project: string; workspace: string; why: string; since: number; folder?: string; file: string;
 	/** Its waits as one text each, with the main behind it: `todo:… «Subject» of <main>`. */ waits: string[];
-	/** The same waits as the link and the words `PauseCondition.on` has for it. */ waitsFor?: { link: string; name?: string }[];
+	/** The same waits as the link and its words in `PauseCondition`; `unnamed`: the name is that of its own todo that waits for it. */ waitsFor?: { link: string; name?: string; unnamed?: true }[];
 	/** The messages that are kept for it. It reads them when it is continued. */ mail?: number;
 	wake?: string; answer?: string; todos: { id: number; subject: string; status: string; waitsOn?: string; until?: string }[];
 }

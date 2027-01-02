@@ -1,4 +1,4 @@
-import type { AwayRow, ParkLine } from "../src/contracts/pause.ts";
+import type { AwayLook, AwayRow, ParkLine } from "../src/contracts/pause.ts";
 import { whenOf } from "./aderest.ts";
 import { m } from "./sentences.ts";
 
@@ -17,8 +17,11 @@ export function conditionWords(p: ParkLine, now: number): string | undefined {
 	if (!c) return undefined;
 	if (c.by === "time") return m.pu_at({ time: new Date(c.until).toDateString() === new Date(now).toDateString() ? m.pu_today({ time: whenOf(c.until, now) }) : whenOf(c.until, now) });
 	if (c.by === "answer") return m.pu_answer({ what: cut(p.need ?? p.why) });
-	return `${c.by === "work" ? m.pu_waits({ what: cut(c.on?.join(m.pu_and()) || p.why) }) : m.pu_check({ what: cut(p.why) })} · ${m.pu_latest({ time: whenOf(c.until, now) })}`;
+	const waits = [...(c.on?.length ? [m.pu_waits({ what: cut(c.on.join(m.pu_and())) })] : []), ...(c.trains ?? []).map((what) => m.pu_waits_train({ what: cut(what) })), ...(c.unnamed ?? []).map((what) => m.pu_waits_unnamed({ what: cut(what) }))];
+	return [...(c.by === "check" ? [m.pu_check({ what: cut(p.why) })] : waits.length ? waits : [m.pu_waits({ what: cut(p.why) })]), m.pu_latest({ time: whenOf(c.until, now) })].join(" · ");
 }
+/** One wait of the opened one: what is to be done, or whose result nothing here names. */
+export const waitWords = ({ link, name, unnamed }: NonNullable<AwayLook["waitsFor"]>[number]) => ((of) => (unnamed ? m.pu_item_unnamed(of) : link.startsWith("train:") ? m.pu_item_train(of) : m.pu_item(of)))({ what: cut(name ?? link) });
 /** Its second line: why it could not be opened, that it is on its way, what he must answer, or its condition. None for one that only waits for him. */
 export function pauseLine(p: AwayRow, now: number): string | undefined {
 	if (p.state === "failed") return cut((p.unserved ? m.board_park_unserved() : p.error) ?? "", 400);

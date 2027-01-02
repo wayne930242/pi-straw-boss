@@ -19,7 +19,7 @@ import { isName } from '../train/spec.ts';
 import type { CarBook } from './carbook.ts';
 import { carNowhere, diskFate } from './carfate.ts';
 import { backWord, endingOf } from './carplace.ts';
-import { type Seek, todoSeeker } from './todoseek.ts';
+import { type Seek, type Sought, todoSeeker } from './todoseek.ts';
 
 type State = 'open' | 'landed' | 'dropped' | 'returned' | 'ambiguous';
 export interface Fact { state: State; detail?: string; /** Why nothing here can end it, for a target that is open or that nothing here knows; `sure` when every place that could know was read. */ unmet?: { why: string; sure?: true }; unknown?: true; knownOpen?: true; owners?: string[] }
@@ -126,14 +126,21 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		return w?.is === 'landed' ? { state: 'landed', detail: `: ${landing(endingOf(w))}` } : w?.is === 'back' ? { state: 'returned', detail: `: ${clean(backWord(w))}` } : w ? { state: 'open', owners: [w.slip.from] } : { state: 'open', unknown: true, ...(seek && carNowhere(stateDir, `car:${ref}`) && { unmet: { why: 'no car with this head was ever sent here' } }) };
 	};
 	const ofItem = (it: Item): Fact => it.state === 'done' ? LANDED : it.state === 'dropped' ? dropped(`item:${it.id}`) : { state: 'open', knownOpen: true };
+	const left = (s: Sought): Fact => ({ state: 'open', owners: [s.session], unmet: { why: `it is open on the list of main ${s.session.slice(0, 8)}, which has closed`, sure: true } });
 	/** What became of a todo that no live main has open: the cars that carry it, then the pool item it went to or was the copy of, and the lists themselves. A live main's file gives only hints (`gone`: it saw the deletion). Its list
 	 * was cleared after the work, or the copy went back to the pool, and only the list and the pool say so. A main sb put away has no such file either, but its list stands: open there, a todo that came back or landed once before is open.
-	 * Only a landing since the pause is news to it. Every reader of a `todo:` link asks here. */
+	 * Only a landing since the pause is news to it, and so is the end of the pool item it is the copy of. A main that closed for good with the todo open had it open after an earlier landing, too. Every reader of a `todo:` link asks here. */
 	const became = async (ref: string, gone: boolean): Promise<Fact> => {
 		const fate = todoFate?.(ref), known = handed(fate), item = moved.get(ref);
 		if (known.knownOpen) return known;
 		const s = await seek?.(ref);
-		if (known.state !== 'open') return typeof s === 'object' && s.paused !== undefined && (known.state === 'returned' || fate!.where!.at <= s.paused) ? { state: 'open', knownOpen: true, owners: [s.session] } : known;
+		const copied = typeof s === 'object' && s.paused !== undefined && s.item ? items.find(it => it.id === s.item) : undefined;
+		if (copied && (copied.state === 'done' || copied.state === 'dropped') && (copied.last?.at ?? 0) > (s as Sought).paused!) return ofItem(copied);
+		if (known.state !== 'open') {
+			if (typeof s !== 'object') return known;
+			if (s.paused !== undefined && (known.state === 'returned' || fate!.where!.at <= s.paused)) return { state: 'open', knownOpen: true, owners: [s.session] };
+			return known.state === 'landed' && s.closed !== undefined && fate!.where!.at <= s.closed ? left(s) : known;
+		}
 		if (s && typeof s === 'object') {
 			if (s.state === 'completed') return LANDED;
 			if (s.state === 'deleted' && !item) {
@@ -151,7 +158,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 		if (s === 'unread') return { state: 'open', unknown: true };
 		if (s.state === 'moved') return { state: 'open', unknown: true, unmet: { why: `it was moved to ${s.to === 'pool' ? 'the pool' : `main ${clean(s.to).slice(0, 8)}`}, and no list or pool here has it since` } };
 		if (s.state === 'back') return { state: 'returned', detail: `: ${clean(s.detail)}` };
-		return s.left ? { state: 'open', owners: [s.session], unmet: { why: `it is open on the list of main ${s.session.slice(0, 8)}, which has closed`, sure: true } } : { state: 'open', knownOpen: true, owners: [s.session] };
+		return s.left ? left(s) : { state: 'open', knownOpen: true, owners: [s.session] };
 	};
 	for (const item of items) if (item.movedUid) moved.set(item.movedUid, item);
 	/** A main on an older sb writes a deletion without `gone`, and a pool copy given back closes only its number: the list tells either from a completion. A move reaches the old number whatever the next main does with the todo, so there only that

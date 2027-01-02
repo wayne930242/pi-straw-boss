@@ -11,7 +11,9 @@ import { mirrorCopy } from '../src/pool/waitstore.ts';
 import type { ReviveRequest } from '../src/opener.ts';
 import { deliverPark, wokenBy } from '../src/parkdelivery.ts';
 import type { DeadRow } from '../src/revive.ts';
+import { parkedMail } from '../src/parkmail.ts';
 import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
+import { CarNotices } from '../src/server/carnotices.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
 import type { TodoFate } from '../src/server/waitresolve.ts';
@@ -33,6 +35,8 @@ function rig(order: 'sweep first' | 'look first' = 'sweep first') {
 		const cap: MainCap = { v: 1, session, updated: clock.now, open: 1, doing: [], ready: [], ...waitIndexer([], prior)({ tasks: files.get(session)!.tasks }, clock.now) };
 		caps.set(session, cap); writeCap(capDir(join(dir, 'board')), cap);
 	};
+	/** It closes for good, its list as it is. */
+	const quit = (session: string) => { const p = recordOf(session); writeFileSync(p, JSON.stringify({ ...loadRecord(p), ended: { at: clock.now, reason: 'quit' } })); live.delete(session); caps.delete(session); removeCap(capDir(join(dir, 'board')), session); };
 	const recordOf = (session: string) => recordPath(dir, files.get(session)!.file);
 	/** A live main with its list. */
 	const main = (session: string, tasks: Row[]) => {
@@ -62,7 +66,7 @@ function rig(order: 'sweep first' | 'look first' = 'sweep first') {
 		waitDelivery: async () => ({ live, tell, lead: async () => data.lead, tower: async (_ws: string | undefined, text: string) => tell('tower', text) }) } as never);
 	const sweep = () => dead.sweep(), look = () => watch.tick([], [...caps.values()], undefined, devicePool(dir));
 	return {
-		dir, clock, told, opened, cars, data, live, main, park, look, sweep,
+		dir, clock, told, opened, cars, data, live, main, park, quit, look, sweep,
 		/** One minute of the server, or more; each part looks once. */
 		async minute(ms = MIN) { clock.now += ms; for (const part of order === 'sweep first' ? [sweep, look] : [look, sweep]) await part(); },
 		async minutes(n: number) { for (let i = 0; i < n; i++) await this.minute(); },
@@ -270,14 +274,24 @@ test('a paused main is not woken by the older car of its own open todo, also whe
 	}
 });
 
-test('a wake that an older sb asked for over such a link, and that still waits for room, is taken back; one with another cause stays', async () => {
-	const end = `todo:${V}: returned: gate red (branch fix, head aaaaaaaaaaaa)`;
-	for (const [wake, opened] of [[end, []], [`A message arrived. ${end}`, [waiter]]] as const) {
-		const r = rig(); r.data.fate = ended(V, waiter, 'back', r.clock.now - 5 * HOUR);
-		r.main(waiter, [waits(`todo:${V}`), waits('car:abcdef01', {}, 5, V)]); await r.minute();
-		r.park(waiter, { wake, wakeAt: r.clock.now, red: true, unmet: true, ends: [`todo:${V} returned`], advice: 'x' }); await r.minutes(3);
-		assert.deepEqual(r.opened, opened, wake); if (!opened.length) assert.deepEqual([r.record()?.wake, r.record()?.red, r.record()?.unmet, awayOf(r.dir, r.clock.now).needs], [undefined, undefined, undefined, []]);
-	}
+/** A wake for the older car of its own open todo, as sb 0.212.0 asked for it, that still waits for room. */
+const standing = (r: ReturnType<typeof rig>) => {
+	r.data.red = true; r.data.fate = ended(V, waiter, 'back', r.clock.now - 5 * HOUR);
+	return { wake: `todo:${V}: returned: gate red`, wakeAt: r.clock.now, red: true as const, unmet: true as const, ends: [`todo:${V} returned`], advice: 'x' };
+};
+test('a message that the broker has for a paused main opens it, also when a wake for the older car of its own open todo stands already', async () => {
+	const r = rig(); r.main(waiter, [waits(`todo:${V}`), waits('car:abcdef01', {}, 5, V)]); await r.minute(); r.park(waiter, standing(r));
+	const reply = await parkedMail({ s: {} as never, cfg: { now: () => r.clock.now } as never, guiDir: r.dir, me: () => lead }, { content: [], details: { delivery: 'queued', delivered: true, messageId: 'm1' }, input: { to: waiter, action: 'send', message: 'stop: the order changed' } } as never, () => false);
+	await r.minutes(30); assert.match(JSON.stringify(reply), /sb has asked for its wake/); assert.deepEqual(r.opened, [waiter]);
+});
+test('a car of its own that came back opens a paused main, also when such a wake stands already', async () => {
+	const r = rig(); r.main(waiter, [waits(`todo:${V}`), waits('ticket:APP-9', {}, 5, V)]); await r.minute(); r.park(waiter, { links: [`todo:${V}`], ...standing(r) });
+	const file = emptyCar({ project: 'demo', app: 'web', tickets: ['APP-7'], branch: 'other', head: 'cccc3333'.padEnd(40, '0'), coordinator: waiter }), by = { role: 'main' as const, name: 'i', session: 's', workspace: 'wA' }, at = new Date(r.clock.now).toISOString();
+	file.states.push({ state: 'received', at, by, train: '2027-01-01-a', departs: 'next' } as never, { state: 'returned', at, by, reason: 'gate red' } as never);
+	const notice = { attempts: [] }, book = { pending: () => [{ project: 'demo', name: 'x.json', file, entry: file.states[1]!, notice }], lapsed: () => [], noticeOf: () => notice, updateNotice: (_p: string, _n: string, _e: unknown, fn: (x: object) => void) => fn(notice) };
+	const notices = new CarNotices({ stateDir: r.dir, now: () => r.clock.now, log() {}, intercom: () => ({ listSessions: async () => [], send: async () => ({ delivered: false }) }), tower: () => 'tower', book } as never);
+	for (let i = 0; i < 40 && !r.opened.length; i++) { await notices.tick(); await r.minute(); }
+	assert.deepEqual(r.opened, [waiter]);
 });
 
 test('a todo of a paused main is open for those that wait on it, whatever became of its older car', async () => {
@@ -294,4 +308,20 @@ test('a todo that came back while its main was paused, and is not open again the
 	assert.deepEqual(r.opened, [waiter]); assert.match(r.said()[0]!, new RegExp(`todo:${U}: returned: gate red`));
 	const s = rig(); s.main(owner, [waits('timer', { until: s.iso(20 * HOUR) }, 1, U)]); s.main(waiter, [waits(`todo:${U}`)]); await s.minute(); s.park(owner); s.park(waiter); s.data.fate = ended(U, owner, 'landed', s.clock.now + 30_000); await s.minutes(3);
 	assert.deepEqual(s.opened, [waiter]); assert.match(s.said()[0]!, new RegExp(`todo:${U}: landed`));
+});
+
+test('a todo opened again after its car landed, whose main then closed for good, is open there and not landed; one whose car landed after the close is', async () => {
+	for (const [late, asleep] of [[false, true], [false, false], [true, true]] as const) {
+		const r = rig(); r.data.fate = ended(U, owner, 'landed', r.clock.now - 5 * HOUR); r.main(owner, [waits('timer', { until: r.iso(20 * HOUR) }, 1, U)]); r.main(waiter, [waits(`todo:${U}`)]); await r.minute(); if (asleep) r.park(waiter); r.quit(owner);
+		if (late) r.data.fate = ended(U, owner, 'landed', r.clock.now + 30_000);
+		await r.minutes(3); assert.deepEqual(r.opened, late ? [waiter] : []); assert.equal(/: landed/.test(r.told.map((m) => m.text).join()), late, r.said().join());
+		if (!late) { await r.minutes(70); assert.match(r.told.map((m) => m.text).join('\n'), /it is open on the list of main 01a21df7, which has closed/); }
+	}
+});
+test('a paused main’s copy of a pool item ends with the item, while its list still has it open', async () => {
+	for (const state of ['done', 'dropped'] as const) {
+		const r = rig(), { project, key } = poolKey(r.dir), it = postItem(r.dir, { project, by: 'boss', now: r.clock.now, task: { subject: 'shared work' } });
+		r.main(owner, [waits('timer', { until: r.iso(20 * HOUR), pool: { item: it.id, key, claim: 1 } }, 1, U)]); r.main(waiter, [waits(`todo:${U}`)]); await r.minute(); r.park(owner); r.park(waiter); await r.minutes(2); assert.deepEqual(r.opened, []);
+		updateItem(r.dir, key, it.id, undefined, (x) => ({ ...x, state, last: { at: r.clock.now, outcome: state } })); await r.minutes(3); assert.deepEqual(r.opened, [waiter], state); assert.match(r.said()[0]!, state === 'done' ? /landed/ : /dropped, not done/);
+	}
 });

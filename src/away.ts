@@ -12,7 +12,7 @@ import { diskFate } from './server/carfate.ts';
 import { redNow } from './server/loadstate.ts';
 import { parkedTodo, waitsOnLink } from './server/todoseek.ts';
 import { repoAt } from './topic.ts';
-import { BOSS, BY_HAND, conditionOf, DAY, HIS_PAUSE, IN_BROKER, OVERDUE_MS, type Parked, putAway, ROOM_MS, standing, wakeWords } from './waitparking.ts';
+import { BOSS, BY_HAND, CHECKS_MS, conditionOf, DAY, HIS_PAUSE, IN_BROKER, OVERDUE_MS, type Parked, putAway, ROOM_MS, standing, wakeWords } from './waitparking.ts';
 
 // Paused work (docs/specs/2026-12-26-wait-parking.md, "The list"; docs/specs/2027-01-01-one-pause.md): one folded line, the list behind it, a look into one without opening it, his pause over it, and the wake by hand. The terminal, the page, `board_read`
 // and the towers' tools all read it here, in the words of src/contracts/pause.ts.
@@ -57,7 +57,7 @@ function nameOf(dir: string, link: string, caps: ReturnType<typeof readCaps>, it
 	const ref = link.slice(link.indexOf(':') + 1);
 	if (link.startsWith('item:')) { const it = items.find(x => x.id === ref); return it ? { subject: line(it.task.subject), where: `in ${it.project}` } : {}; }
 	if (link.startsWith('car:')) { const say = line(((slip) => slip ? slip.tickets.join(', ') || slip.branch : '')(diskFate(dir, link)?.slip)); return say ? { say, where: `(${say})` } : {}; }
-	if (!link.startsWith('todo:')) return link.startsWith('wait:') ? {} : { say: link.startsWith('train:') ? `train ${ref}` : ref };
+	if (!link.startsWith('todo:')) return link.startsWith('wait:') ? {} : { say: ref };
 	const [s, n] = ref.split('#');
 	for (const c of caps) {
 		const id = n ? c.session.startsWith(s!) ? Number(n) : undefined : c.waitTodos?.find(t => t.uid === ref)?.id;
@@ -68,19 +68,28 @@ function nameOf(dir: string, link: string, caps: ReturnType<typeof readCaps>, it
 	const asleep = parkedTodo(dir, ref);
 	return asleep ? { subject: line(asleep.subject), where: `of ${line(asleep.main)}` } : {};
 }
-/** A link in words for him: what it names, else the todo of this main that waits on it. */
-const sayLink = (dir: string, file: string, links: readonly string[], now: number) => (link: string) => behind(dir, links, now).get(link)?.say ?? ((own) => own && line(own))(waitsOnLink(file, link));
+/** A link in words for him: what it names, a train by its code. Where nothing here names it, the todo of this main that waits on it, marked so, since that todo is not what it waits for. */
+const sayLink = (dir: string, file: string, links: readonly string[], now: number) => (link: string): { name?: string; unnamed?: true } => {
+	const name = behind(dir, links, now).get(link)?.say, own = name ? undefined : waitsOnLink(file, link);
+	return name ? { name } : own ? { name: line(own), unnamed: true } : {};
+};
 /** The condition as the page and the terminal say it: a clock alone, other work, a check, or an answer of his. */
-function saidOf(p: Parked, dir: string, file: string, now: number): PauseCondition | undefined {
-	const c = conditionOf(p), on = [...new Set((c?.links ?? []).map(sayLink(dir, file, c?.links ?? [], now)).filter(x => x !== undefined))];
+function saidOf(p: Parked, dir: string, file: string, since: number, now: number): PauseCondition | undefined {
+	const c = conditionOf(p);
 	if (!c) return;
-	if (c.boss) return { by: 'answer', until: c.until };
-	if (c.links?.length || c.places?.length) return { by: 'work', until: c.until, ...(on.length && { on }) };
-	return { by: c.check ? 'check' : 'time', until: c.until };
+	const until = c.check ? Math.min(c.until, since + CHECKS_MS) : c.until;
+	if (c.boss) return { by: 'answer', until };
+	if (!c.links?.length && !c.places?.length) return { by: c.check ? 'check' : 'time', until };
+	const links = c.links ?? [], say = sayLink(dir, file, links, now), on = new Set<string>(), trains = new Set<string>(), unnamed = new Set<string>();
+	for (const link of links) {
+		const said = say(link);
+		if (said.name) (said.unnamed ? unnamed : link.startsWith('train:') ? trains : on).add(said.name);
+	}
+	return { by: 'work', until, ...(on.size && { on: [...on] }), ...(trains.size && { trains: [...trains] }), ...(unnamed.size && { unnamed: [...unnamed] }) };
 }
 const holdOf = ({ byBoss: b, away, met, until }: Parked): PauseHold | undefined => b && { at: b.at, ...(b.until !== undefined && { until: b.until }), ...(b.why && { why: b.why }), ...(!away && { stopping: true as const }), ...(b.kept && { kept: true as const }), due: b.due ?? until, ...(met?.length && { met }) };
 function rowOf(dir: string, { park: p, workspace, file, ended }: Sleeping, now: number): AwayRow {
-	const { byBoss } = p, condition = saidOf(p, dir, file, now), hold = holdOf(p), waking = p.wake && (!byBoss || p.pressed);
+	const { byBoss } = p, condition = saidOf(p, dir, file, ended.at, now), hold = holdOf(p), waking = p.wake && (!byBoss || p.pressed);
 	const status = p.failed ? 'failed' : p.red ? 'red' : waking ? 'wake' : 'waiting';
 	const need = status === 'waiting' && p.boss && !byBoss ? [p.boss.card, p.boss.need].filter(Boolean).join(' · ') : '';
 	const unmet = p.unmet && p.wake, due = (waking ? p.wakeAt : undefined) ?? condition?.until ?? Infinity, late = !!p.critical || now - due >= OVERDUE_MS, overdue = !p.failed && due <= now && (late || status === 'waiting') ? due : undefined; // a wake just asked for is on its way
@@ -151,7 +160,7 @@ export function lookAway(dir: string, who: string, now: number, workspace?: stri
 	const { park } = hit.parked, row = rowOf(dir, hit.parked, now), mail = ownMail(readLedger(dir, file, park.session).missed, park).length;
 	const links = [...new Set([...park.links, ...(park.met ?? []).map(m => linkIn(m.what))])], say = (link: string) => behind(dir, links, now).get(link)?.say, mine = sayLink(dir, file, links, now);
 	if (row.hold?.met) row.hold = { ...row.hold, met: row.hold.met.map(m => ((name) => (name ? { ...m, name } : m))(say(linkIn(m.what)))) };
-	return { ...row, waits: named(dir, park.links, now), ...(park.links.length && { waitsFor: park.links.map(link => ({ link, ...((name) => name && { name })(mine(link)) })) }), ...(mail && { mail }), ...(park.wake && { wake: park.wake }), ...more };
+	return { ...row, waits: named(dir, park.links, now), ...(park.links.length && { waitsFor: park.links.map(link => ({ link, ...mine(link) })) }), ...(mail && { mail }), ...(park.wake && { wake: park.wake }), ...more };
 }
 
 /** The one he means, or why it cannot be paused. `open`: whether a tab is open now that goes by this id or name; one that is just closing may still be listed. */

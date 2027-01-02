@@ -26,10 +26,13 @@ export function foldLine(a: Away, now: number) {
 /** Why a wake that is late has not come. */
 const lateText = (r: { overdue?: number; critical?: true; status?: string }) => `Overdue: it should have reopened at ${localTime(r.overdue!)}${r.critical ? '; memory is critically short, so nothing opens' : r.status === 'red' ? '; the device is red' : ''}.`;
 const HOW = 'One of them: /boss board show <name or id>. Continue: /boss resume <name or id> [-- what to do there]. Your own pause over it: /boss pause <name or id> [until <ISO time>] [-- why].';
-/** What it waits for by name, in one line; nothing for a clock alone. */
-const waitsText = (c: AwayRow['condition']) => c?.on && `waits for ${c.on.slice(0, 3).map(n => `«${n}»`).join(', ')}${c.on.length > 3 ? ` and ${c.on.length - 3} more` : ''}`;
+/** What it waits for, each in words: by its name, a train as one, and what nothing here names as what its own todo waits for. */
+const waitList = (c: AwayRow['condition'], quote = (name: string) => `«${name}»`) => [...(c?.on ?? []).map(quote), ...(c?.trains ?? []).map(code => `train ${code}`), ...(c?.unnamed ?? []).map(todo => `what «${todo}» waits for`)];
+const plainList = (c: AwayRow['condition']) => waitList(c, name => name);
+/** The same in one line; nothing for a clock alone. */
+const waitsText = (c: AwayRow['condition']) => ((all) => all.length ? `waits for ${all.slice(0, 3).join(', ')}${all.length > 3 ? ` and ${all.length - 3} more` : ''}` : undefined)(waitList(c));
 /** The main's words for its pause, and what it waits for where these do not say it already. */
-const whyText = (r: Pick<AwayRow, 'why' | 'condition'>) => [r.condition?.on?.join() === r.why ? '' : r.why, waitsText(r.condition)].filter(Boolean).join(' · ');
+const whyText = (r: Pick<AwayRow, 'why' | 'condition'>) => [plainList(r.condition).join() === r.why ? '' : r.why, waitsText(r.condition)].filter(Boolean).join(' · ');
 const grouped = <T extends { project: string }>(rows: readonly T[]) => [...Map.groupBy(rows, r => r.project)];
 /** What a row waits for now, in a word or two. */
 function stateWord(r: AwayRow, now: number) {
@@ -81,7 +84,7 @@ export const awayCounts = (a: Away) => a.rows.length || a.needs.length || a.clos
 export function awaySection(dir: string, now: number, live: ReadonlySet<string>, q: { name?: string; repo?: string }, files = true) {
 	const a = awayOf(dir, now, live), counts = awayCounts(a), asked = !!(q.name || q.repo);
 	const hit = (r: { name: string; session: string; project: string }) => (!q.name || r.name.toLowerCase().includes(q.name) || r.session.startsWith(q.name)) && (!q.repo || r.project.toLowerCase() === q.repo);
-	const row = ({ name, session, project, workspace, why, since, condition, hold, by, status, need, unmet, error, unserved, overdue }: AwayRow) => ({ main: name, session, project, workspace, for: why, since: iso(since), pausedBy: by, ...(condition ? { ...(condition.on && { waitsFor: condition.on }), wakes: iso(condition.until) } : { wakes: `only when the boss continues it; paused for ${age(since, now)}` }), ...(hold && { messages: 'kept until then; nothing else wakes it' }), status, ...(overdue !== undefined && { overdue: iso(overdue) }), ...(need && { need }), ...(unmet && { unmet }), ...(error && { error: files ? error : untold({ error, unserved }) }) });
+	const row = ({ name, session, project, workspace, why, since, condition, hold, by, status, need, unmet, error, unserved, overdue }: AwayRow) => ({ main: name, session, project, workspace, for: why, since: iso(since), pausedBy: by, ...(condition ? { ...(plainList(condition).length && { waitsFor: plainList(condition) }), wakes: iso(condition.until) } : { wakes: `only when the boss continues it; paused for ${age(since, now)}` }), ...(hold && { messages: 'kept until then; nothing else wakes it' }), status, ...(overdue !== undefined && { overdue: iso(overdue) }), ...(need && { need }), ...(unmet && { unmet }), ...(error && { error: files ? error : untold({ error, unserved }) }) });
 	const needs = a.needs.filter(r => !asked || hit(r)).map(row);
 	return counts || needs.length ? { ...(asked ? {} : counts), ...(needs.length && { needSomebody: needs }), ...(asked && { list: a.rows.filter(hit).map(row), closedByThemselves: a.closed.filter(hit).map(({ name, at, why, ...r }) => ({ main: name, ...r, for: why, at: iso(at) })) }) } : undefined;
 }

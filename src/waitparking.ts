@@ -250,6 +250,8 @@ function toWrite(rows: readonly Row[]) {
 	const sure = [...each].filter(([text]) => text).map(([text, ids]) => `${ids.map(id => `#${id}`).join(', ')}: ${text}.`);
 	return [...sure, ...(each.has('') ? ['A direct CLI or broker reply cannot wake you. On a delegated box a timer must be within 24 h.'] : [])].join(' ');
 }
+/** A tab that checks for itself wakes after so long at the latest, whatever its date. */
+export const CHECKS_MS = 7 * DAY;
 /** What brings it back by itself: under his pause only his time, else the work's own waits. None: it waits for him. Every list, word and count reads this, never `until`. */
 export interface Condition { until: number; links?: string[]; places?: ParkPlace[]; check?: Check; boss?: BossWait }
 export const conditionOf = (p: Parked): Condition | undefined => !p.byBoss ? { until: p.until, links: p.links, places: p.places, check: p.check, boss: p.boss } : p.byBoss.until ? { until: p.byBoss.until } : undefined;
