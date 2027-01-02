@@ -127,6 +127,39 @@ test("who needs one that stays merged and not live, as ship went off there, hear
 	assert.equal(there(), "#1 merged");
 });
 
+test("who needs one whose deploy is being looked at, as ship went off there, hears nothing while it may still go live", async () => {
+	await open();
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await out();
+	deploys = "held";
+	await w.entry("fix/b", { "b.txt": "two\n" });
+	const dir = await api();
+	await w.call({ cwd: dir, session: "main-2", needs: ["web #2"] });
+	await out();
+	const n = w.told.length;
+	await off();
+	w.agent = ({ kind }) => (kind === "deployer" ? "held" : { do: "verdict", ok: true }); // it looks, and has not answered yet
+	w.release(DEPLOY, { code: 1, out: "error\n" });
+	deploys = "real"; // the way back to v1
+	for (let i = 0; i < 3; i++) await out();
+	assert.ok(w.state.targets!.test!.look, w.kinds());
+	assert.deepEqual(heard("main-2", n, /no longer ships/), []);
+});
+
+test("the answer to `off` names what still waits for his yes, and both answers name his pause", async () => {
+	w = new ShipWorld({ ship: { gate: ["check"], targets: { test: { deploy: DEPLOY, read: READ } } }, play: (c) => (c === "check" ? { code: 0 } : "real") });
+	const a = await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.call({ cwd: a.dir }); // the second call is the one that switches it on, without a yes of his
+	await out();
+	assert.match(await off(), /v1 still waits for your yes to go to test\./);
+	await w.call({ do: "on", role: "boss" });
+	assert.doesNotMatch(await off(), /your yes|Your pause/);
+	await w.call({ do: "on", role: "boss" });
+	await w.call({ do: "hold", role: "boss" });
+	assert.match(await off(), /Your pause still stands/);
+	assert.match(said(await w.call({ do: "on", role: "boss" })), /Your pause still stands/);
+});
+
 test("who needs one that is blamed for its deploy hears it once", async () => {
 	await open();
 	await w.entry("fix/a", { "a.txt": "two\n" });

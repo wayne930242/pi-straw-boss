@@ -44,12 +44,12 @@ export function wayOnTarget(lang: Lang, why: Why, target: string, base: string, 
 		default: return ci ? say("新版本出現在那裡後，這裡會自己繼續。", "It goes on by itself once the new version is there.") : say(`看過那裡的狀況並修好後，用 ${go} 再試最新的版本。`, `See what state it is in and repair the fault, then ${go} tries the newest version again.`);
 	}
 }
-/** How a stopped lane goes on. `known`: settings that were good are in force. */
-export function wayOn(lang: Lang, why: Why, base: string, known: boolean): string {
+/** How a stopped lane goes on. `known`: settings that were good are in force. `off`: ship is off, so no repair comes by it. */
+export function wayOn(lang: Lang, why: Why, base: string, known: boolean, off = false): string {
 	const say = sayIn(lang), go = say('修好後用 ship {"do":"go","on":"lane"} 繼續。', 'Then start it again with ship {"do":"go","on":"lane"}.');
 	switch (why.is) {
 		case "refused": return say(`在 .straw-boss/ship.json 設定 merge（能把 $SHIP_BRANCH 合進 ${base} 的指令），再用 ship go。`, `Set merge in .straw-boss/ship.json (a command that merges $SHIP_BRANCH into ${base}), then go.`);
-		case "base-red": return say(`在分支上修好 ${base} 的測試，用 ship 的 urgent 登記。修好的版本合併後，或 ${base} 有新的版本而且通過後，這裡會自己繼續。如果不是 ${base} 的錯，用 ship {"do":"go","on":"lane"} 再試。`, `Repair ${base}'s tests on a branch and ship it with urgent. The lane goes on by itself once that is merged, or ${base} has moved and passes. If the fault was not ${base}'s, start it again with ship {"do":"go","on":"lane"}.`);
+		case "base-red": return off ? say(`這裡的 ship 關著：直接在 ${base} 上修好測試，或用 /boss ship on 打開，再用 ship 交。`, `ship is off here: repair ${base}'s tests on ${base} itself, or the boss switches it on with /boss ship on and you ship the repair.`) : say(`在分支上修好 ${base} 的測試，用 ship 的 urgent 登記。修好的版本合併後，或 ${base} 有新的版本而且通過後，這裡會自己繼續。如果不是 ${base} 的錯，用 ship {"do":"go","on":"lane"} 再試。`, `Repair ${base}'s tests on a branch and ship it with urgent. The lane goes on by itself once that is merged, or ${base} has moved and passes. If the fault was not ${base}'s, start it again with ship {"do":"go","on":"lane"}.`);
 		case "another-tree": return say(`在原本的分支上修好 ${base} 上的問題，再用 ship 登記；在別的分支上修的，要加 urgent。修好的版本合併後，這裡會自己繼續；在那之前只有原本分支上的修正和 urgent 的能試。如果不用修，用 ship {"do":"go","on":"lane"} 讓 ${base} 再審一次。`, `Repair it on the branch it came from and ship that; a repair on another branch needs urgent. The lane goes on by itself once it is merged; until then only such a repair and an urgent one may try. If nothing has to be repaired, ship {"do":"go","on":"lane"} has ${base} read once more.`);
 		case "not-now": case "offline": case "dirty": return say("sb 每 15 分鐘會自己再試一次。", "sb tries again by itself every 15 minutes.");
 		case "settings": return known ? say(`修好 ${base} 上的 .straw-boss/ship.json。在那之前沿用上一次有效的設定。`, `Repair .straw-boss/ship.json on ${base}. Until then the last valid settings stay in force.`)
