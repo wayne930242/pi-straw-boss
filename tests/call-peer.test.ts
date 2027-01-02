@@ -26,6 +26,8 @@ const tab = async (...ids: string[]) => {
 const sentBy = (id: string) => world.broker.delivered.filter((x) => x.from === id).map((x) => [x.to, x.message.split("] ")[1]]);
 /** An intercom message from `from` as pi-intercom leaves it on the receiver's branch. */
 const wrote = (to: Agent, from: string) => to.transcript.push({ type: "custom_message", customType: "intercom_message", details: { from: { id: from, name: from }, message: { id: `m-${from}` }, bodyText: "hi" } });
+/** A turn that ended: what had come until then is dealt with. */
+const rested = (who: Agent) => who.transcript.push({ type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "done" }] } });
 /** The role record of a main that handed its work over to `to` (roles.ts `handedOver`). */
 const handed = (from: string, to: string) => {
 	const file = `/sessions/2026-11-26T00-00-00-000Z_${from}.jsonl`;
@@ -69,6 +71,16 @@ test("call_peer reads the tab's main at the call: a successor recorded since the
 	void b;
 });
 
+test("sender: with two who wrote in one turn sb does not guess; the answer names both, and nothing is sent", async () => {
+	const [, b] = await tab("a", "b");
+	await live("c1", "c2");
+	wrote(b, "c1");
+	b.transcript.push({ type: "message", message: { role: "assistant", stopReason: "toolUse", content: [] } });
+	wrote(b, "c2"); // while b was at work on what c1 asked
+	await assert.rejects(b.tool(PEER_TOOL, { to: "sender", message: "the answer to c1" }), /2 sessions wrote to you in this turn: c2 \(c2\); c1 \(c1\)\. Name the one you answer with to: main and of/);
+	assert.deepEqual(sentBy("b"), []);
+});
+
 test("a tab with no main refuses call_peer and names boss_promote; nothing is sent", async () => {
 	const [, b] = await tab("a", "b");
 	await assert.rejects(b.tool(PEER_TOOL, { to: "main", message: "hello" }), /has no main agent\. When your work grows, call boss_promote/);
@@ -81,7 +93,9 @@ test("sender: the session that last wrote to me, reached at its successor once i
 	await assert.rejects(b.tool(PEER_TOOL, { to: "sender", message: "x" }), /No session has written to you/);
 	await live("c1", "c2", "c3");
 	wrote(b, "c1");
+	rested(b);
 	wrote(b, "c2");
+	wrote(b, "sb-server-0f9b8ec1"); // a notice of the server asks for no answer
 	const sent = await b.tool(PEER_TOOL, { to: "sender", message: "done" });
 	assert.match(textOf(sent), /^Sent to c2, who last wrote to you\./);
 	handed("c2", "c3");

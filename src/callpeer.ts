@@ -6,7 +6,7 @@ import { integratorOf, keptIntegrators, liveIntegrator } from "./integrator.ts";
 import { leadOf, leadProject } from "./lead.ts";
 import { factoryReceiver } from "./factory.ts";
 import { inside } from "./link/routing.ts";
-import { candidates, handovers, lastWriter, mainsOf, selectMains, successorOf } from "./peertargets.ts";
+import { candidates, handovers, lastWriters, mainsOf, selectMains, successorOf } from "./peertargets.ts";
 import { keepAnswer } from './parkboss.ts';
 import { KEPT_FOR_HIM } from './waitparking.ts';
 import { parkedRoles } from './roles.ts';
@@ -57,7 +57,8 @@ export function createPeerTool({ pi, cfg, s, guiDir, me, role }: Kit, { post, re
 			return { id, what: "the command center" };
 		}
 		if (to === "sender") {
-			const w = lastWriter(s.branch(), me());
+			const [w, ...more] = lastWriters(s.branch(), me());
+			if (more.length) throw new Error(`${more.length + 1} sessions wrote to you in this turn: ${[w!, ...more].map((x) => `${x.name ?? x.id} (${x.id.slice(0, 8)})`).join("; ")}. Name the one you answer with to: main and of.`);
 			if (!w) throw new Error("No session has written to you in this session yet, so there is no sender. Name the main with to: main and of, or use call_tower.");
 			return after(w.id, "who last wrote to you");
 		}
