@@ -38,7 +38,9 @@ silently choose a convenient range.
 
 ## Review and verify
 
-Trace affected callers and trust boundaries before judging a change. Apply the
+Start with the changed lines and what they directly touch: callers, callees and
+trust boundaries. Open anything further only to answer a question you have
+named, and list those questions with their answers under coverage. Apply the
 assignment's task-specific rubric first, then check correctness, security,
 operational behavior, error handling, tests, and maintainability.
 
