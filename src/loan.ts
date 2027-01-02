@@ -15,6 +15,8 @@ export interface Kept extends Loan {
 	/** The pi it lives in, and when that started: another process may have its pid later. */ pid?: number; started?: string;
 	/** When its session gave it back while a turn of its own still ran. */ back?: number;
 	/** Since when its session is not to be found. */ lost?: number;
+	/** Once he was told that it is free: where he has yet to hear it, since a turn began before the notice went out. He is told once for a loan. */ owed?: { mac?: true; phone?: true; to?: string[] };
+	/** It began as the one before it ended, and its session has yet to be told. */ greet?: true;
 }
 /** A notice that is still to go out. */
 export type Free = Extract<LoanPush, { kind: "free" }>;
@@ -63,8 +65,8 @@ export const borrowHint = (f: LoanFile, mine: (session: string) => boolean, now:
 	[f.loan, ...f.then].some((l) => l && !l.ended && mine(l.who.session)) ? undefined : `${((lent) => (lent ? `${lent}. ` : ""))(lentText(f, now))}This line is the boss's screen: where he has to leave his Mac to you, ask him with call_tower boss.mac ("80m what for"), and sb tells him when it is free.`;
 /** What its borrower is told, once he said yes and whenever it asks. */
 export function borrowerText({ loan: l, then }: LoanFile, session: string, now: number): string | undefined {
-	const rules = "sb tells him when his Mac is free, so write him nothing about that. The loan ends 5 minutes after your last turn on the screen line, unless your next one runs or waits by then. More time: `cli.mjs turn lend --by 30m`. Done without a turn: `cli.mjs turn back`.";
+	const rules = "sb tells him when his Mac is free, so write him nothing about that. The loan ends 5 minutes after your last turn on the screen line, unless your next one runs or could run by then. More time: `cli.mjs turn lend --by 30m`. Done without a turn: `cli.mjs turn back`.";
 	if (l && !l.ended && l.who.session === session) return `The boss's Mac is lent to you for «${l.what}»${still(l, now)}${l.back === undefined ? "" : "; you gave it back, and it ends with the turn of yours that still runs"}. ${rules}`;
 	const at = then.findIndex((x) => x.who.session === session);
-	return at < 0 ? undefined : `The boss said yes, and his Mac is lent to ${[l, ...then.slice(0, at)].filter((x) => x !== undefined).at(-1)!.who.name} now: your ${spanText(then[at]!.span)} for «${then[at]!.what}» begin when that ends. ${rules}`;
+	return at < 0 ? undefined : `The boss said yes, and his Mac is lent to ${[l, ...then.slice(0, at)].filter((x) => x !== undefined).at(-1)!.who.name} now: your ${spanText(then[at]!.span)} for «${then[at]!.what}» begin when that ends, and sb tells you then. ${rules}`;
 }

@@ -19,22 +19,24 @@ import { LINE, MIN, world } from "./line-world.ts";
 const REST = 5 * MIN;
 const SHOT = { what: "screenshots of three pages", span: 80 * MIN };
 function lent(over: Partial<LoanDeps> = {}) {
-	const w = world(), stateDir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "loan-")), live = new Map<string, LiveSession>(), said: Words[] = [], asleep = new Map<string, { at: number; held?: true }>(), broker = { down: false }, banners: string[][] = [], pushes: (LoanPush & { to?: readonly string[] })[] = [];
+	const w = world(), stateDir = mkdtempSync(join(process.env.SB_TEST_ROOT!, "loan-")), live = new Map<string, LiveSession>(), said: Words[] = [], asleep = new Map<string, { at: number; held?: true }>(), broker = { down: false }, banners: string[][] = [], pushes: (LoanPush & { to?: readonly string[] })[] = [], tells: string[][] = [];
 	writeFileSync(join(stateDir, "config.json"), JSON.stringify({ lines: { screen: [LINE] } }));
 	const make = () => createLoans({
 		stateDir, now: w.wall.now, locale: () => "en", log: () => {}, cli: "node sb.mjs", sessions: async () => { if (broker.down) throw new Error("no broker"); return [...live.values()]; }, head: (s) => w.heirs.get(s) ?? s, asleep: (s) => asleep.get(s), said: () => said,
-		alive: (p) => !w.gone.has(p), startedLater: async (p) => w.startOf(p), banner: (...a) => void banners.push(a), push: async (body, _ttl, to) => (pushes.push({ ...body, ...(to ? { to } : {}) }), []), ...over,
+		alive: (p) => !w.gone.has(p), startedLater: async (p) => w.startOf(p), banner: (...a) => void banners.push(a), push: async (body, _ttl, to) => (pushes.push({ ...body, ...(to ? { to } : {}) }), []), tell: async (...a) => (tells.push(a), true), ...over,
 	});
 	let loans = make();
 	const look = async () => { const { look } = w.line.see(); await loans.tick([{ look, past: w.line.past }]); await new Promise<void>((done) => setImmediate(done)); };
 	return {
-		...w, stateDir, live, said, asleep, broker, banners, pushes, look, loans: () => loans, loan: () => loans.view(), restart: () => { loans = make(); },
+		...w, stateDir, live, said, asleep, broker, banners, pushes, tells, look, loans: () => loans, loan: () => loans.view(), restart: () => { loans = make(); },
 		here: (name: string) => { const s = w.session(name); live.set(name, { id: name, pid: s.pid, name }); return s; },
 		yes: (name: string, id = `ask:${name}`, ask = SHOT) => loans.open({ session: name }, ask, id),
 		ask: async (session: string, r: Record<string, unknown>) => (await loans.reply({ cmd: "loan", session, ...r } as never))!,
 		async run(ms: number) { for (let left = ms; left > 0; left -= 5000) { w.wall.advance(Math.min(left, 5000)); await look(); } },
 	};
 }
+/** One turn of `who` on the screen, `ms` long. */
+const turn = async (w: ReturnType<typeof lent>, who: ReturnType<ReturnType<typeof lent>["here"]>, what: string, ms = 4 * MIN, how: "done" | "failed" = "done") => { who.join(what); assert.equal(who.start(), true); await w.run(ms); who.end(how); };
 const at = (w: { wall: { now(): number } }, min = 0) => w.wall.now() + min * MIN;
 
 test("two turns in one loan, the second not in line when the first failed: the loan stands between them, and ends 5 minutes after the last, told once on the Mac and the phone", async () => {
@@ -92,12 +94,12 @@ test("a main that sb puts to sleep: with a turn in line the loan goes on, withou
 	await w.yes("A"); b.join("else"); b.start(); const mine = a.join("one"); await w.run(MIN);
 	w.live.delete("A"); w.asleep.set("A", { at: w.wall.now() }); await w.run(REST);
 	assert.equal(w.loan()!.ended, undefined, "its turn is to come");
-	a.end("done", mine); b.end(); await w.run(10_000);
-	assert.deepEqual([w.loan()!.ended?.how, w.banners.length], ["given-back", 1]);
+	a.end("done", mine); b.end(); await w.run(REST + 10_000);
+	assert.deepEqual([w.loan()!.ended?.how, w.banners.length], ["turns-done", 1], "the other's turn was the last");
 	const x = lent(), c = x.here("C");
 	await x.yes("C"); c.join("one"); c.start(); await x.run(MIN); c.end("failed"); const over = x.wall.now(); await x.run(MIN);
-	x.live.delete("C"); x.asleep.set("C", { at: x.wall.now() }); await x.run(10_000);
-	assert.deepEqual(x.loan()!.ended, { at: over, how: "failed" }, "it ends as its last turn did, and waits no longer");
+	x.live.delete("C"); x.asleep.set("C", { at: x.wall.now() }); await x.run(4 * MIN + 10_000);
+	assert.deepEqual(x.loan()!.ended, { at: over, how: "failed" }, "it ends as its last turn did");
 	const y = lent(); y.asleep.set("E", { at: at(y) }); y.wall.advance(MIN);
 	assert.match((await y.yes("E"))!, /is lent to you/, "it slept while he thought about it, and his yes wakes it");
 	await y.run(MIN);
@@ -144,12 +146,12 @@ test("another uses the screen next: no notice, the page says who, and when that 
 	assert.deepEqual([w.banners, w.pushes], [[], []]);
 	b.end();
 	const last = w.wall.now();
-	await w.run(10_000);
+	await w.run(REST + 10_000);
 	assert.deepEqual(w.loan()!.ended, { at: last, how: "turns-done" });
 	assert.deepEqual([w.banners.length, w.pushes.map((p) => p.kind === "free" && p.ended)], [1, [last]]);
 });
 
-test("a turn that starts once the loan is over, the borrower's own too: the page says who, and he hears again when that one is done", async () => {
+test("a turn that starts once the loan is over, the borrower's own too: the page says who, until 5 minutes after it, and he hears nothing more", async () => {
 	const w = lent(), a = w.here("A");
 	await w.yes("A"); a.join("one"); a.start(); await w.run(MIN); a.end(); await w.run(REST + 10_000);
 	const was = w.loan()!.ended!;
@@ -157,23 +159,27 @@ test("a turn that starts once the loan is over, the borrower's own too: the page
 	a.join("late"); await w.run(10_000);
 	assert.equal(w.loan()!.ended!.next, undefined, "offered is not running");
 	a.start(); await w.run(MIN);
-	assert.deepEqual(w.loan()!.ended, { ...was, next: { name: "A", session: "A" } });
+	assert.deepEqual(w.loan()!.ended, { ...was, next: { name: "A", session: "A", since: at(w, -1) } });
 	assert.equal(w.loans().seen({ id: w.loan()!.id, at: was.at }), false);
-	a.end(); const last = w.wall.now(); await w.run(10_000);
-	assert.deepEqual([w.loan()!.ended, w.banners.length, w.pushes.length], [{ at: last, how: "turns-done" }, 2, 2]);
+	a.end(); const last = w.wall.now(); await w.run(REST);
+	assert.equal(w.loan()!.ended!.next?.name, "A");
+	await w.run(10_000);
+	assert.deepEqual([w.loan()!.ended, w.banners.length, w.pushes.length], [{ at: last, how: "turns-done" }, 1, 1]);
 	// A notice that is still to go out when the turn starts is no longer true.
 	const sent: LoanPush[] = [], x = lent({ ready: () => false, push: async (b) => (sent.push(b), []) }), c = x.here("C");
 	await x.yes("C"); await x.ask("C", { op: "back" }); await x.run(10_000); c.join("one"); c.start(); await x.run(10_000);
 	assert.deepEqual([readLoan(x.stateDir).phone, sent], [undefined, []]);
 });
 
-test("its own offered turn keeps the loan for as long as it stands in the line, and giving back does not wait for it", async () => {
+test("its own offer keeps the loan for 10 minutes at most, and giving back does not wait for it", async () => {
 	const w = lent(), a = w.here("A");
-	await w.yes("A"); a.join("one"); a.start(); a.end(); a.join("two"); await w.run(12 * MIN);
+	await w.yes("A"); await turn(w, a, "one"); const over = w.wall.now(); a.join("two"); await w.run(9 * MIN);
 	assert.deepEqual([w.seen(), w.loan()!.ended], [["offered two lapsed"], undefined]);
-	assert.equal(a.start(), true);
-	a.end(); a.join("three"); await w.run(6 * MIN); await w.ask("A", { op: "back" }); await w.run(10_000);
-	assert.equal(w.loan()!.ended?.how, "given-back");
+	await w.run(MIN + 10_000);
+	assert.deepEqual([w.loan()!.ended, w.banners.length], [{ at: over, how: "turns-done" }, 1]);
+	const x = lent(), c = x.here("C");
+	await x.yes("C"); c.join("one"); await x.ask("C", { op: "back" }); await x.run(10_000);
+	assert.deepEqual([x.seen(), x.loan()!.ended?.how, x.banners.length], [["offered one"], "given-back", 1]);
 });
 
 test("who is next: a sleeping main that sb wakes for its turn, not one under his pause, and none that a hold or a booking keeps back", () => {
@@ -182,7 +188,7 @@ test("who is next: a sleeping main that sb wakes for its turn, not one under his
 	assert.deepEqual([next({}), next({ parked: true }), next({ parked: true }, false), next({ held: "h1" }), next({ barred: "e2" })], [entry, entry, undefined, undefined, undefined]);
 });
 
-test("given back while its turn still runs: it ends with that turn, as given back; without a turn it ends at once", async () => {
+test("given back while its turn still runs: it ends with that turn, as given back, once nobody used the screen for 5 minutes", async () => {
 	const w = lent(), a = w.here("A");
 	await w.yes("A"); a.join("one"); a.start(); await w.run(MIN);
 	assert.match(String((await w.ask("A", { op: "back" })).text), /^You gave his Mac back\./);
@@ -190,7 +196,7 @@ test("given back while its turn still runs: it ends with that turn, as given bac
 	assert.equal(w.loan()!.ended, undefined);
 	a.end();
 	const over = w.wall.now();
-	await w.run(10_000);
+	await w.run(REST + 10_000);
 	assert.deepEqual(w.loan()!.ended, { at: over, how: "given-back" });
 	assert.equal(w.loans().seen({ id: w.loan()!.id, at: over - 1 }), false, "another end");
 	assert.equal(w.loans().seen({ id: "other", at: over }), false, "another loan");
@@ -263,7 +269,7 @@ test("more time, or another yes, after it was given back takes that back; the bo
 	await x.yes("C"); c.join("one"); c.start(); e.join("else"); c.end(); await x.run(10_000);
 	e.start(); c.join("more"); e.end(); await x.run(10_000);
 	assert.deepEqual([x.loan()!.ended?.next, x.banners], [{ name: "C", session: "C" }, []]);
-	c.start(); c.end(); await x.run(10_000);
+	c.start(); c.end(); await x.run(REST + 10_000);
 	assert.deepEqual([x.loan()!.ended?.next, x.banners.length], [undefined, 1]);
 });
 
@@ -312,7 +318,7 @@ test("a subagent's turn is its main's: the loan waits for it", async () => {
 	const w = lent(), sub = w.session("sub"); w.here("A");
 	await w.yes("A"); sub.join("shots", { top: "A" }); sub.start(); await w.ask("A", { op: "back" }); await w.run(5 * MIN);
 	assert.equal(w.loan()!.ended, undefined);
-	sub.end(); await w.run(10_000);
+	sub.end(); await w.run(REST + 10_000);
 	assert.equal(w.loan()!.ended?.how, "given-back");
 });
 
@@ -349,5 +355,146 @@ test("the words of the banner, in both languages", () => {
 	const t = new Date(2027, 0, 2, 15, 1).getTime();
 	assert.deepEqual(freeWords({ ended: t, how: "turns-done" }, "zh-TW", t), ["電腦可以用了", "15:01 用完的。"]);
 	assert.deepEqual(freeWords({ ended: t, how: "stopped" }, "zh-TW", t), ["電腦空出來了", "15:01 停下來的，可能沒收好。"]);
+	assert.deepEqual(freeWords({ ended: t, how: "turns-done", untidy: true }, "zh-TW", t), ["電腦空出來了", "15:01 用完的，可能沒收好。"]);
 	assert.deepEqual(freeWords({ ended: t, how: "given-back" }, "en", t), ["Your Mac is free", "Done at 15:01."]);
+});
+
+test("another agent runs, fixes and runs again after the loan: one notice, 5 minutes after the last turn of anybody, and the page names it all the while", async () => {
+	const w = lent(), a = w.here("A"), b = w.here("B");
+	await w.yes("A"); a.join("one"); a.start(); await w.run(MIN); b.join("b0"); a.end(); await w.run(10_000);
+	b.start(); await w.run(4 * MIN); b.end("failed");
+	for (const gap of [23, 11, 10, 79]) {
+		await w.run(gap * 1000);
+		assert.equal(w.loan()!.ended?.next?.name, "B", "between two turns it is not free");
+		assert.equal(w.loans().seen({ id: w.loan()!.id, at: w.loan()!.ended!.at }), false);
+		await turn(w, b, `b${gap}`);
+	}
+	const over = w.wall.now();
+	await w.run(REST - 5000); w.restart(); await w.run(5000);
+	assert.deepEqual([w.banners, w.pushes], [[], []]);
+	await w.run(5000);
+	assert.deepEqual([w.banners.length, w.pushes.map((p) => p.kind === "free" && p.ended)], [1, [over]]);
+	assert.deepEqual([w.loan()!.ended!.at, w.loan()!.ended!.next], [over, undefined]);
+	await w.run(60 * MIN);
+	assert.deepEqual([w.banners.length, w.pushes.length], [1, 1]);
+});
+
+test("the borrower goes on after it was told: no second notice on any channel, the page shows the use; a new loan starts anew", async () => {
+	const w = lent(), a = w.here("A");
+	await w.yes("A"); await turn(w, a, "one", MIN, "failed"); await w.run(6 * MIN);
+	assert.deepEqual([w.banners.length, w.pushes.length], [1, 1]);
+	for (const gap of [23, 11, 79]) { await turn(w, a, `x${gap}`); await w.run(gap * 1000); assert.equal(w.loan()!.ended?.next?.name, "A"); }
+	w.restart(); await w.run(10 * MIN);
+	assert.deepEqual([w.banners.length, w.pushes.length, w.loan()!.ended!.next], [1, 1, undefined]);
+	await w.yes("A", "ask:again"); await turn(w, a, "two"); await w.run(REST + 10_000);
+	assert.deepEqual([w.banners.length, w.pushes.length], [2, 2]);
+});
+
+test("turns nobody lent, hours after the loan, are told by no notice while its line still stands", async () => {
+	const w = lent(), a = w.here("A"), b = w.here("B");
+	await w.yes("A"); await turn(w, a, "one", MIN, "failed"); await w.run(6 * MIN);
+	for (let i = 0; i < 4; i++) { await w.run(60 * MIN); b.join(`b${i}`); b.start(); await w.run(2 * MIN); assert.equal(w.loan()!.ended?.next?.name, "B"); b.end(); }
+	await w.run(10 * MIN);
+	assert.deepEqual([w.banners.length, w.pushes.length, w.loan()!.ended!.next], [1, 1, undefined]);
+});
+
+test("given back right after a turn, or while another ran a short one unseen: the Mac stays lent until nobody used the screen for 5 minutes", async () => {
+	const w = lent(), a = w.here("A");
+	await w.yes("A"); await turn(w, a, "one"); await w.ask("A", { op: "back" }); const back = w.wall.now(); await w.run(REST);
+	assert.deepEqual([w.loan()!.ended, w.banners], [undefined, []]);
+	await w.run(5000);
+	assert.deepEqual([w.loan()!.ended, w.banners.length], [{ at: back, how: "given-back" }, 1]);
+	const x = lent(), c = x.here("C"), d = x.here("D");
+	await x.yes("C"); await turn(x, c, "one"); await x.run(3 * MIN); d.join("short"); d.start(); d.end("failed"); const over = x.wall.now(); await x.run(4 * MIN);
+	assert.deepEqual([x.loan()!.ended, x.banners], [undefined, []]);
+	await x.run(MIN + 5000);
+	assert.deepEqual([x.loan()!.ended, x.banners.length], [{ at: over, how: "failed" }, 1]);
+	// One that made way leaves no time behind, and the wait counts from it too.
+	const y = lent(), e = y.here("E"), f = y.here("F");
+	await y.yes("E"); await turn(y, e, "one", MIN); f.join("way"); f.start(); await y.run(10 * MIN); f.end("yielded"); f.end(); await y.run(4 * MIN);
+	assert.deepEqual([y.loan()!.ended?.next?.name, y.banners], ["F", []]);
+	await y.run(MIN + 10_000);
+	assert.deepEqual([y.loan()!.ended?.next, y.banners.length], [undefined, 1]);
+});
+
+test("a notice that reached the Mac and not the phone as the next turn starts: the phone alone hears once that one is done", async () => {
+	const sent: LoanPush[] = [], up = { ready: false }, w = lent({ ready: () => up.ready, push: async (b) => (sent.push(b), []) }), a = w.here("A");
+	await w.yes("A"); await turn(w, a, "one"); await w.run(6 * MIN);
+	await turn(w, a, "two"); up.ready = true; await w.run(4 * MIN);
+	assert.deepEqual([w.banners.length, sent], [1, []]);
+	await w.run(2 * MIN);
+	assert.deepEqual([w.banners.length, sent.length], [1, 1]);
+	// One under way as the turn starts, which the phone then took: it was told.
+	let took: (left: string[]) => void = () => {};
+	const calls: LoanPush[] = [], x = lent({ push: (b) => (calls.push(b), new Promise((done) => { took = done; })) }), c = x.here("C");
+	await x.yes("C"); await turn(x, c, "one"); await x.run(REST + 10_000); c.join("two"); c.start(); await x.run(10_000); took([]); await x.run(MIN); c.end(); await x.run(10 * MIN);
+	assert.deepEqual([calls.length, x.banners.length], [1, 1]);
+});
+
+test("the time, the ending and what was left are one turn's; a bad end of the loan or of a later turn stays said", async () => {
+	const w = lent(), a = w.here("A"), b = w.here("B");
+	await w.yes("A"); a.join("one"); a.start(); await w.run(MIN); b.join("b"); a.end("failed"); await w.run(10_000); b.start(); await w.run(60 * MIN); b.end(); const over = w.wall.now(); await w.run(REST + 10_000);
+	assert.deepEqual(w.loan()!.ended, { at: over, how: "turns-done", untidy: true });
+	assert.match(w.banners[0]![1]!, /^Done at \d\d:\d\d, maybe not tidy\.$/);
+	assert.equal(w.pushes[0]!.kind === "free" && w.pushes[0]!.untidy, true);
+	const x = lent(), c = x.here("C"); x.live.set("s-gate", { id: "s-gate", name: "gate" });
+	await x.yes("C"); c.join("one"); c.start(); await x.run(MIN); const gate = x.command("gate"); c.end(); await x.run(10_000);
+	const t = gate.ticket.try().turn!; await x.run(5 * MIN); t.end("failed", MIN, [{ pid: 4711, program: "chrome" }]); const bad = x.wall.now(); await x.run(REST + 10_000);
+	assert.deepEqual(x.loan()!.ended, { at: bad, how: "failed", left: "chrome" });
+	assert.match(x.banners[0]![1]!, /^Stopped at .*, maybe not tidy\.$/);
+});
+
+test("an own entry that cannot run now keeps no loan: a booking, a paused line; and after `turn back` no own waiter does", async () => {
+	const w = lent(), a = w.here("A");
+	await w.yes("A"); const one = a.join("one"); a.start(); await w.run(MIN); const when = at(w, 600); a.join("tomorrow", { booked: when, after: { at: when } } as never); a.end("done", one); const over = w.wall.now(); await w.run(REST + 10_000);
+	assert.deepEqual([w.loan()!.ended, w.banners.length], [{ at: over, how: "turns-done" }, 1]);
+	const x = lent(), c = x.here("C");
+	await x.yes("C"); await turn(x, c, "one"); x.change((t) => t.configure({ pause: { why: "x", at: x.wall.now(), boss: true } } as never)); c.join("two"); await x.ask("C", { op: "back" }); await x.run(REST + 10_000);
+	assert.deepEqual([x.loan()!.ended?.how, x.banners.length], ["given-back", 1]);
+	const y = lent(), e = y.here("E");
+	await y.yes("E"); await turn(y, e, "one"); y.change((t) => t.configure({ pause: { why: "x", at: y.wall.now(), boss: true } } as never)); e.join("two"); await y.run(REST + 10_000);
+	assert.deepEqual([y.loan()!.ended?.how, y.banners.length], ["turns-done", 1]);
+});
+
+test("the next borrower hears once that its loan began, until when and how to give it back; what did not reach it goes again, also after a restart", async () => {
+	const w = lent(), a = w.here("A"); w.here("B");
+	await w.yes("A"); await w.yes("B"); await turn(w, a, "one");
+	assert.equal(w.tells.length, 0);
+	await w.run(REST + 10_000); w.restart(); await w.run(10 * MIN);
+	assert.deepEqual(w.tells.map(([to]) => to), ["B"]);
+	assert.match(w.tells[0]![1]!, /^sb: .*begins now.* lent to you for «screenshots of three pages» until about \d\d:\d\d.*`node sb\.mjs turn back`/);
+	const tries: string[] = [], x = lent({ tell: async (to, _text, id) => (tries.push(`${to} ${id}`), tries.length > 2) }); x.here("C"); x.here("D");
+	await x.yes("C"); await x.yes("D"); await x.ask("C", { op: "back" }); await x.run(MIN); x.restart(); await x.run(10 * MIN);
+	assert.equal(tries.length, 3);
+	assert.deepEqual([new Set(tries).size, x.loan()!.who.name], [1, "D"], "every try is the same message");
+});
+
+test("failed tries of the longer push hold back no free one", async () => {
+	const sent: [string, number][] = [], net = { down: true }, w: ReturnType<typeof lent> = lent({ push: async (b) => (sent.push([b.kind, w.wall.now()]), net.down ? ["p1"] : []) }); w.here("A");
+	await w.yes("A"); await w.ask("A", { op: "later", by: 60 * MIN }); await w.run(20 * MIN); net.down = false;
+	await w.ask("A", { op: "back" }); const from = w.wall.now(); await w.run(30 * MIN);
+	const free = sent.filter(([kind]) => kind === "free");
+	assert.equal(free.length, 1);
+	assert.ok(free[0]![1] - from <= 15_000, `${(free[0]![1] - from) / 1000} s`);
+});
+
+test("his words lend only as an answer about his Mac that is no refusal, and the agent reads which words were meant", async () => {
+	const w = lent(); w.here("A"); let n = 0;
+	const lend = (text: string, more: Partial<Words>) => { w.said.unshift({ row: `w${++n}`, session: "A", at: w.wall.now(), via: "typed", text, ...more }); return w.ask("A", { op: "lend", what: "shots", span: 30 * MIN, words: text }); };
+	const no = async (text: string, more: Partial<Words>, why: RegExp) => { const r = await lend(text, more); assert.equal(r.ok, false, text); assert.match(String(r.error), why); assert.ok(String(r.error).includes(`«${text}»`), String(r.error)); };
+	await no("好", { about: "Shall I push the release branch?" }, /another question.*push the release branch/);
+	await no("好", { about: "I push the release branch now." }, /names his Mac/);
+	for (const text of ["不行，我在用", "別用", "先不要", "等一下", "晚點再說", "No, I need it", "not now", "Don't", "don’t", "wait a bit"]) await no(text, { via: "answer", about: "May I use your Mac?", mac: true }, /refus/);
+	await no("不可以", { about: "可以借用電腦嗎？" }, /refus/);
+	assert.equal(w.loan(), undefined);
+	for (const [text, more] of [["好", { about: "可以借用你的電腦 80 分鐘嗎？" }], ["我出門了，電腦給你用", { about: "All tests are green." }], ["Now is fine", { via: "answer", about: "May I?", mac: true }]] as [string, Partial<Words>][]) assert.equal((await lend(text, more)).ok, true, text);
+});
+
+test("who uses the screen after the end, with the start of its turn where that is known, and no time without one", async () => {
+	const w = lent(), a = w.here("A"), b = w.here("B");
+	await w.yes("A"); await turn(w, a, "one"); await w.run(60 * MIN); b.join("b"); b.start(); const began = w.wall.now(); await w.run(MIN);
+	assert.deepEqual(w.loan()!.ended!.next, { name: "B", session: "B", since: began });
+	const x = lent(), c = x.here("C"), d = x.here("D");
+	await x.yes("C"); c.join("one"); c.start(); d.join("d"); c.end(); await x.run(10_000);
+	assert.deepEqual(x.loan()!.ended!.next, { name: "D", session: "D" }, "its turn has yet to start");
 });

@@ -1,4 +1,4 @@
-import type { LoanEnd } from "../contracts/loan.ts";
+import type { Loan, LoanEnd } from "../contracts/loan.ts";
 import type { LineReading } from "../lineboard.ts";
 import { able } from "../lineforecast.ts";
 import type { Entry, Holder, Past } from "../lines.ts";
@@ -8,11 +8,13 @@ import type { Kept } from "../loan.ts";
 
 /** How long the borrower keeps the computer after a turn with none of its own in line: it mends its work and runs it again. So long too may a session that handed over be gone before its successor is there. */
 export const REST_MS = 5 * 60_000;
+/** How long an offer that the borrower does not take keeps the computer. */
+const OFFER_MS = 10 * 60_000;
 /** Whether what somebody entered, or ran, is the borrower's: its session, one it handed over to, or a subagent below it. */
 export type Mine = (e: { session: string; top?: string }) => boolean;
-export interface End { how: LoanEnd; at: number; left?: string }
-/** `gone`, `slept`: since when its session is gone, or sb has it asleep. `since`: the computer itself woke then, and nobody could start a turn before. */
-export interface Borrower { now: number; gone?: number; slept?: number; since?: number }
+export type End = Omit<NonNullable<Loan["ended"]>, "next">;
+/** `gone`, `slept`: since when its session is gone, or sb has it asleep. `since`: the computer itself woke then, and nobody could start a turn before. `wakes`: see `nextOf`. */
+export interface Borrower { now: number; gone?: number; slept?: number; since?: number; wakes(e: Entry): boolean }
 
 /** A turn that uses the screen: not one nobody took in time, and not one whose session is gone, which the line only keeps for its return. */
 const uses = (h: Holder) => !h.lapsed && !(h.gone && h.entry?.kind === "join");
@@ -22,14 +24,18 @@ const HOW: Readonly<Record<Past["end"], LoanEnd>> = { done: "turns-done", failed
 /** A turn that its own agent stopped, with nothing left running, is done: some hold the screen with a command and end it themselves. */
 const howOf = (p: Past): LoanEnd => (p.end === "stopped" && !p.boss && !p.behind?.length ? "turns-done" : HOW[p.end]);
 
+const tidy = (how: LoanEnd) => how === "given-back" || how === "turns-done";
+const pasts = (rows: readonly LineReading[]) => rows.flatMap((r) => r.past()).sort((a, b) => a.at - b.at);
+const leftOf = (p: Past | undefined): { left?: string } => ((programs) => (programs ? { left: programs } : {}))([...new Set((p?.behind ?? []).map((x) => x.program))].slice(0, 3).join(", "));
+/** The entries that could run now. */
+const ready = (rows: readonly LineReading[], wakes: (e: Entry) => boolean): Entry[] => rows.flatMap((r) => (r.look.pause ? [] : r.look.waiters.filter((w) => able(w) && (!w.parked || wakes(w.entry))).map((w) => w.entry)));
+
 /** How a loan ended, or undefined while it goes on. */
-export function endOf(l: Kept, rows: readonly LineReading[], mine: Mine, { now, gone, slept, since = 0 }: Borrower): End | undefined {
+export function endOf(l: Kept, rows: readonly LineReading[], mine: Mine, { now, gone, slept, since = 0, wakes }: Borrower): End | undefined {
 	const own = holders(rows).filter((h) => h.entry && mine(h.entry));
-	if (own.some(uses)) return undefined; // it uses the screen, whatever its session said or became
-	if (gone === undefined && rows.some((r) => r.look.waiters.some((w) => !w.kept && mine(w.entry)))) return undefined;
-	if (gone === undefined && l.back === undefined && own.some((h) => !h.gone)) return undefined; // an offer it has yet to take
-	const last = rows.flatMap((r) => r.past()).filter((p) => p.at >= l.from && mine(p)).sort((a, b) => a.at - b.at).at(-1), at = Math.max(l.since, last?.at ?? 0);
-	const programs = [...new Set((last?.behind ?? []).map((x) => x.program))].slice(0, 3).join(", "), left = programs ? { left: programs } : {};
+	if (own.some((h) => h.entry!.state === "held" && uses(h))) return undefined; // it uses the screen, whatever its session said or became
+	if (gone === undefined && l.back === undefined && (ready(rows, wakes).some(mine) || own.some((h) => h.entry!.state === "offered" && !h.gone && now - Math.max(h.entry!.offeredAt ?? 0, since) < OFFER_MS))) return undefined;
+	const last = pasts(rows).filter((p) => p.at >= l.from && mine(p)).at(-1), at = Math.max(l.since, last?.at ?? 0), left = leftOf(last);
 	if (l.back !== undefined) return { how: "given-back", at: Math.max(at, l.back), ...left };
 	if (gone !== undefined) return { how: "session-gone", at: Math.max(at, gone), ...left };
 	if (!last) return slept === undefined ? undefined : { how: "given-back", at: Math.max(at, slept) };
@@ -39,9 +45,18 @@ export function endOf(l: Kept, rows: readonly LineReading[], mine: Mine, { now, 
 /** The turn of somebody else that holds the screen, or is next for it. `null`: one this version cannot read. `wakes`: whether sb wakes the sleeping main of an entry for its turn, without the boss. */
 export function nextOf(rows: readonly LineReading[], mine: Mine, wakes: (e: Entry) => boolean): Entry | null | undefined {
 	for (const h of held(rows)) if (!h.entry || !mine(h.entry)) return h.entry ?? null;
-	return rows.flatMap((r) => (r.look.pause ? [] : r.look.waiters.filter((w) => able(w) && (!w.parked || wakes(w.entry)) && !mine(w.entry))))[0]?.entry;
+	return ready(rows, wakes).find((e) => !mine(e));
 }
 /** A turn that runs on the screen, anybody's. */
 export const runs = (rows: readonly LineReading[]): Entry | undefined => held(rows).find((h) => h.entry?.state === "held")?.entry;
-/** When the last turn that is not the borrower's ended, at `from` or later. */
-export const othersEnd = (rows: readonly LineReading[], mine: Mine, from: number): number | undefined => rows.flatMap((r) => r.past()).filter((p) => p.at >= from && !mine(p)).map((p) => p.at).sort((a, b) => a - b).at(-1);
+/** A turn holds the screen, also one this version cannot read. */
+export const busy = (rows: readonly LineReading[]) => held(rows).some((h) => h.entry?.state !== "offered");
+/** Whether nobody has used the screen for so long that he may come back to it. `since`: the last look that saw it in use, or the wake of the computer. */
+export const quiet = (rows: readonly LineReading[], now: number, since = 0): boolean => ((last) => last === 0 || now - Math.max(last, since) >= REST_MS)(pasts(rows).at(-1)?.at ?? 0);
+/** An end once others used the screen after it: the time, how it ended and what was left are the last turn's, and a bad end before that one stays said. */
+export function endAfter(rows: readonly LineReading[], e: End): End {
+	const later = pasts(rows).filter((p) => p.at > e.at), last = later.at(-1);
+	if (!last) return e;
+	const how = howOf(last), bad = e.untidy || !tidy(e.how) || later.some((p) => !tidy(howOf(p)));
+	return { at: last.at, how, ...leftOf(last), ...(bad && tidy(how) ? { untidy: true as const } : {}) };
+}

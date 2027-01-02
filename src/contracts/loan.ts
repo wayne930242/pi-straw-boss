@@ -15,10 +15,11 @@ export interface Loan {
 	ended?: {
 		at: number; how: LoanEnd;
 		/** What still runs, where it is known. */ left?: string;
-		/** Another agent uses the screen now: it is not free, and his seeing it ends nothing. Once that one is done too it is gone, and `at` is that time. */ next?: { name: string; /** Where a press on the line leads, where it is known. */ session?: string };
+		/** `how` is the last turn's, and that one ended well, but one before it did not: the computer may not be tidied up, as after a bad `how`, and the line goes only when he shuts it. */ untidy?: true;
+		/** Another agent uses the screen now: it is not free, and his seeing it ends nothing. Once that one is done too it is gone, and `at` is that time. */ next?: { name: string; /** Where a press on the line leads, where it is known. */ session?: string; /** When its turn started: the line says "since" from this alone, and no time without it. `at` is the end before it. */ since?: number };
 	};
 }
 /** `POST api/loan/seen`: he has seen that it is free. `at` is the `ended.at` he saw; another loan or another end stays. */
 export interface LoanSeen { id: string; at: number }
 /** What a push to his phone carries. The service worker words it in the page's language and shows the newest `at` alone. No agent's name: a locked screen shows it. */
-export type LoanPush = { loan: string; at: number } & ({ kind: 'free'; ended: number; how: LoanEnd } | { kind: 'longer'; planned?: number; until: number });
+export type LoanPush = { loan: string; at: number } & ({ kind: 'free'; ended: number; how: LoanEnd; /** As in `ended`: done at that time, maybe not tidy. */ untidy?: true } | { kind: 'longer'; planned?: number; until: number });

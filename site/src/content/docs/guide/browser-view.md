@@ -150,7 +150,7 @@ An agent that needs your screen asks you first, with what for and about how long
 
 sb tells you when you can have it back, even if the agent failed or is gone: on the page, as a notice on the Mac, and on your paired Android phone. Turn phone notices on from the page on that phone. If the agent needs longer, your phone hears the new time.
 
-The agent keeps your Mac between two pieces of work, so the notice comes about 5 minutes after the last one, or at once when the agent gives the Mac back.
+The agent keeps your Mac between two pieces of work, so the notice comes once nobody has used your screen for 5 minutes. You get it once for each loan. If an agent uses the screen again later, the page shows it and no notice comes.
 
 If you stopped the agent, or its work failed, the notice says that the Mac may not be tidy. While another agent uses the screen next, the page says so and no notice comes until that one is done too.
 Notices never name an agent, a customer or a ticket. [Your Mac is lent](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#your-mac-is-lent) has the rules.
