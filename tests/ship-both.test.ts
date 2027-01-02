@@ -146,18 +146,68 @@ test("who needs one whose deploy is being looked at, as ship went off there, hea
 	assert.deepEqual(heard("main-2", n, /no longer ships/), []);
 });
 
+test("who needs one that nobody undid, and whose deployer broke off twice as ship went off there, hears it once", async () => {
+	await open();
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await out();
+	deploys = "held";
+	await w.entry("fix/b", { "b.txt": "two\n" });
+	const dir = await api();
+	await w.call({ cwd: dir, session: "main-2", needs: ["web #2"] });
+	await out();
+	const n = w.told.length;
+	await off();
+	w.agent = ({ kind }) => (kind === "deployer" ? "gone" : { do: "verdict", ok: true });
+	w.release(DEPLOY, { code: 1, out: "error\n" });
+	deploys = { code: 1, out: "error\n" }; // the way back fails too
+	for (let i = 0; i < 6; i++) await out();
+	for (let i = 0; i < 4; i++) await w.later(8 * HOUR);
+	assert.ok(w.state.targets!.test!.look, "nobody answered on it");
+	assert.equal(heard("main-2", n, /no longer ships web/).length, 1);
+});
+
+test("a join that was open as ship went off finds the base red: the word names no way that is shut", async () => {
+	let check: Play = "held";
+	w = new ShipWorld({ ship: { gate: ["check"] }, play: () => check });
+	await w.on();
+	await w.entry("fix/a", { "a.txt": "two\n" });
+	await out();
+	const n = w.told.length;
+	await off();
+	check = { code: 1, out: "error\n" };
+	w.release("check", check);
+	for (let i = 0; i < 4; i++) await out();
+	const told = w.told.slice(n).map((t) => t.text).join("|");
+	assert.match(told, /repair main's tests on main itself, or the boss switches it on with \/boss ship on/);
+});
+
 test("the answer to `off` names what still waits for his yes, and both answers name his pause", async () => {
 	w = new ShipWorld({ ship: { gate: ["check"], targets: { test: { deploy: DEPLOY, read: READ } } }, play: (c) => (c === "check" ? { code: 0 } : "real") });
 	const a = await w.entry("fix/a", { "a.txt": "two\n" });
 	await w.call({ cwd: a.dir }); // the second call is the one that switches it on, without a yes of his
 	await out();
-	assert.match(await off(), /v1 still waits for your yes to go to test\./);
+	assert.match(await off(), /Still waits for your yes: v1 → test\./);
 	await w.call({ do: "on", role: "boss" });
 	assert.doesNotMatch(await off(), /your yes|Your pause/);
 	await w.call({ do: "on", role: "boss" });
 	await w.call({ do: "hold", role: "boss" });
-	assert.match(await off(), /Your pause still stands/);
+	assert.match(await off(), /Your pause still stands, also once ship is on again/);
 	assert.match(said(await w.call({ do: "on", role: "boss" })), /Your pause still stands/);
+});
+
+test("`off` names the version his yes would start, not a newer one that is not tested", async () => {
+	gate = { code: 0 };
+	w = new ShipWorld({ ship: { gate: ["check"], targets: { test: { deploy: DEPLOY, read: READ } } }, play: (c) => (c === "check" ? gate : "real") });
+	const a = await w.entry("fix/a", { "a.txt": "two\n" });
+	await w.call({ cwd: a.dir });
+	await out();
+	gate = { code: 1, out: "red\n" };
+	const b = await w.entry("fix/b", { "b.txt": "two\n" });
+	assert.ok(w.hand(b.head));
+	git(w.root, "fetch", "-q");
+	await w.later(16 * MIN);
+	await out();
+	assert.match(await off(), /not tested: v2[^]*Still waits for your yes: v1 → test\./);
 });
 
 test("who needs one that is blamed for its deploy hears it once", async () => {

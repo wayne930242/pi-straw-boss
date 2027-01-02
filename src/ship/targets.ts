@@ -85,8 +85,10 @@ export function yesFor(s: State, target: string, t: Target = targetsOf(s)[target
 export const firsts = (s: State): string[] => Object.entries(targetsOf(s)).filter(([k, t]) => isFirst(t) && (!t.deploy || (place(s, k).allowed !== undefined && !place(s, k).asked))).map(([k]) => k);
 /** A tested entry is over once it is live on every first target he said yes to, and on one at least; where there is no first target, at once. */
 const over = (s: State, e: Entry): boolean => ((on) => (on.length ? on.every((k) => isLive(s, k, e.version!)) : !Object.values(targetsOf(s)).some(isFirst)))(firsts(s));
+/** Whether a deployer may still answer on the failure there: not once the last two tries of it broke off (deploy.ts). */
+const looks = (s: State, k: string): boolean => { const f = place(s, k).look, of = f ? Object.values(s.runs).filter((r) => r.kind === "deployer" && r.of === f.run).slice(-2) : []; return f !== undefined && !(of.length === 2 && of.every((r) => r.end?.result === "lost")); };
 /** A merged one that may still have its end although ship is off: tested, or in a join that is open, and no first target still to come needs somebody first. */
-export const comes = (s: State, e: Entry): boolean => s.join !== undefined || (!unread(s)?.entries.some((x) => x.id === e.id) && ((on) => on.length > 0 && on.every((k) => isLive(s, k, e.version!) || place(s, k).look !== undefined || (!yesFor(s, k) && (s.holds[k] === undefined || s.holds[k].until !== undefined) && choose(s, k, targetsOf(s)[k]!).next !== undefined)))(firsts(s)));
+export const comes = (s: State, e: Entry): boolean => s.join !== undefined || (!unread(s)?.entries.some((x) => x.id === e.id) && ((on) => on.length > 0 && on.every((k) => isLive(s, k, e.version!) || looks(s, k) || (!yesFor(s, k) && (s.holds[k] === undefined || s.holds[k].until !== undefined) && choose(s, k, targetsOf(s)[k]!).next !== undefined)))(firsts(s)));
 /** It had its end, whatever came afterwards: what waits for it goes on. */
 export const ended = (e: Entry): boolean => e.state === "merged" && e.done !== undefined;
 /** A command of a target: the lane neither starts nor ends it (deploy.ts). */

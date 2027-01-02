@@ -22,7 +22,7 @@ import { createRunner, logTail, type Runner } from "./run.ts";
 import { settingsAt, SHIP_JSON } from "./settings.ts";
 import { type Apps, appsOf, openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
 import { seated, type TabHost } from "./tabs.ts";
-import { failedOn, isLive, place, targetsOf, undoFrom, yesFor } from "./targets.ts";
+import { choose, failedOn, place, targetsOf, undoFrom, yesFor } from "./targets.ts";
 import type { TellDeps } from "./tell.ts";
 import { current, off } from "./fate.ts";
 import { type Held, todoMoves } from "./todos.ts";
@@ -358,7 +358,7 @@ export function createShip(d: ShipDeps) {
 		return { ok: true, text: some.map((h) => printShip(view(h), a.lang)).join("\n\n") || a.say(`${want ?? at?.name ?? "這裡"}沒有上線清單。`, `${want ?? at?.name ?? "This folder"} has no ship list.`), repos: some.map(view) };
 	}
 	/** His own pause of the lane, which neither `on` nor `off` ends. */
-	const pause = (a: Asked, s: State): string[] => (s.holds.lane?.why.is === "hold" ? [a.say("你的暫停還在：要繼續合併，用 /boss ship go lane。", "Your pause still stands: /boss ship go lane lets it join again.")] : []);
+	const pause = (a: Asked, s: State, off = false): string[] => (s.holds.lane?.why.is !== "hold" ? [] : [off ? a.say("你的暫停還在，重新打開後也一樣。要結束它，用 /boss ship go lane。", "Your pause still stands, also once ship is on again: /boss ship go lane ends it.") : a.say("你的暫停還在：要繼續合併，用 /boss ship go lane。", "Your pause still stands: /boss ship go lane lets it join again.")]);
 	/** `/boss ship on` and `off`: his own words. */
 	async function boss(a: Asked, verb: "on" | "off"): Promise<ShipReply> {
 		if (!a.boss) no("Only the boss switches ship: /boss ship on");
@@ -382,8 +382,8 @@ export function createShip(d: ShipDeps) {
 		h.store.append("boss", { ev: "off", why: "/boss ship off", ...(onBase.length ? { there: onBase.map((e) => e.id) } : {}) });
 		const untested = h.store.state.join ? [] : [...neverTested(h.store.state).map((v) => v.version), ...onBase.map((e) => `#${e.place}`)];
 		const on = Object.entries(targetsOf(h.store.state)).filter(([k, t]) => t.deploy && !t.ask && !yesFor(h.store.state, k, t)).map(([k]) => k); // what is merged still goes there
-		const last = h.store.state.versions.at(-1)?.version, asks = last === undefined ? [] : Object.entries(targetsOf(h.store.state)).filter(([k, t]) => place(h.store.state, k).wants !== undefined && yesFor(h.store.state, k, t) && !isLive(h.store.state, k, last)).map(([k]) => k); // his yes still starts these
-		return { ok: true, text: [a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`), ...(untested.length ? [a.say(`${untested.join("、")} 已經在 ${s.base} 上，但還沒測過。ship 關著就不會測，也不會部署；重新打開後會測。`, `On ${s.base} and not tested: ${untested.join(", ")}. With ship off sb neither tests nor deploys that; switched on again, it does.`)] : []), ...(on.length ? [a.say(`已經合併的還是會部署到 ${on.join("、")}。要停下來，用 /boss ship hold ${on[0]}${on.length > 1 ? "，每個目標一次" : ""}。`, `What is merged still goes to ${on.join(", ")}. To stop that: /boss ship hold ${on[0]}${on.length > 1 ? ", once for each target" : ""}.`)] : []), ...(asks.length ? [a.say(`${last} 還在等你同意才會部署到 ${asks.join("、")}。ship 關著，你在上線清單上按同意一樣會開始。`, `${last} still waits for your yes to go to ${asks.join(", ")}. Your yes on the ship list starts it, also with ship off.`)] : []), ...pause(a, h.store.state)].join("\n") };
+		const now = h.store.state, asks = Object.entries(targetsOf(now)).flatMap(([k, t]) => { const c = now.holds[k] === undefined && place(now, k).wants !== undefined && yesFor(now, k, t) ? choose(now, k, t) : {}; return c.next && !c.waits ? [`${c.next.version} → ${k}`] : []; }); // his yes still starts these
+		return { ok: true, text: [a.say(`${repo.name} 關掉了。等合併的會通知它們的負責人；正在合併的會做完。`, `${repo.name} is off. The owners of what waits are told; a running join ends.`), ...(untested.length ? [a.say(`${untested.join("、")} 已經在 ${s.base} 上，但還沒測過。ship 關著就不會測，也不會部署；重新打開後會測。`, `On ${s.base} and not tested: ${untested.join(", ")}. With ship off sb neither tests nor deploys that; switched on again, it does.`)] : []), ...(on.length ? [a.say(`已經合併的還是會部署到 ${on.join("、")}。要停下來，用 /boss ship hold ${on[0]}${on.length > 1 ? "，每個目標一次" : ""}。`, `What is merged still goes to ${on.join(", ")}. To stop that: /boss ship hold ${on[0]}${on.length > 1 ? ", once for each target" : ""}.`)] : []), ...(asks.length ? [a.say(`還在等你同意才會部署：${asks.join("、")}。ship 關著，你在上線清單上按同意一樣會開始。`, `Still waits for your yes: ${asks.join(", ")}. Your yes on the ship list starts it, also with ship off.`)] : []), ...pause(a, h.store.state, true)].join("\n") };
 	}
 	/** `/boss ship hold`, and 暫停 on the page. */
 	async function hold(a: Asked): Promise<ShipReply> {
