@@ -53,7 +53,7 @@ export function measureBudgets(dir) {
 	const machines = [...chunks, ...css].filter(name => /^machines-/.test(name));
 	// And that of the questions kept for him (gui/need.ts), which loads with the first of them.
 	const need = [...chunks, ...css].filter(name => /^need-/.test(name));
-	// And 上線清單 (gui/ship.ts) with what ADE's list and the Dashboard show of it (gui/shiplines.ts), which load with the first ship list in a snapshot. Its ceiling went from 75,000 to 80,000 for the answers that wait for sb's list, the escapes in commands and the names in Chinese sentences (1/1).
+	// And 上線清單 (gui/ship.ts) with what ADE's list and the Dashboard show of it (gui/shiplines.ts), which load with the first ship list in a snapshot. Its ceiling went from 75,000 to 80,000 for the answers that wait for sb's list, the escapes in commands and the names in Chinese sentences (1/1), and to 82,000 for what the joined lane and the deploys both say there, and the order he says yes to (1/2).
 	const ship = [...chunks, ...css].filter(name => /^ship(lines)?-/.test(name));
 	// And the pane of paused work (gui/paused.ts), which loads when its door is first pressed.
 	const paused = [...chunks, ...css].filter(name => /^paused-/.test(name));

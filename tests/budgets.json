@@ -78,10 +78,10 @@
     "sha": "ae86c03eb39b8ca7b63caaa7caccaf570102c749"
   },
   "ship": {
-    "ceiling": 80000,
-    "raw": 78509,
-    "gz": 29653,
-    "sha": "c4aee0c7c4ba393c511618e1e4a104207a50f708"
+    "ceiling": 82000,
+    "raw": 80591,
+    "gz": 30555,
+    "sha": "28c767d64096ef85f20e1a65c82ac9c8fce670ff"
   },
   "paused": {
     "ceiling": 24000,
