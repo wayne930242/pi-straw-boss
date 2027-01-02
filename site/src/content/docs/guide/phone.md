@@ -55,6 +55,14 @@ Rotate after a gap you do not trust.
 - `/boss gui devices` lists the paired phones; `/boss gui unpair <id|all>` unpairs them.
 - The settings page's **Phone & devices** section does the same.
 
+## Notices while the page is closed
+
+On a paired Android phone, open sb in Chrome, go to **Settings** and turn on **Phone notices**. The phone then tells you when the [Mac you lent to an agent](/pi-straw-boss/docs/guide/browser-view/#when-an-agent-borrows-your-mac) is free, will be back later, or ended early, also with the page closed.
+Press a notice to open sb at the line about your Mac. If the phone cannot reach your Mac, the notice stays and says what to check.
+
+Notices go through Google. The text is encrypted, but Google sees when one was sent and about how long it is.
+Other browsers, and iPhones, cannot get them.
+
 ## Read an agent's documents
 
 When an agent opens a document with `show_doc`, the ADE view puts a card for it in the conversation. Press **Read** to open it on your phone.

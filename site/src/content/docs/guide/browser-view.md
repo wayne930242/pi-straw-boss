@@ -148,7 +148,7 @@ An agent whose command reaches its limit is also warned five minutes before it s
 
 An agent that needs your screen asks you first, with what for and about how long. Press **Yes, take it now** to lend it; no other option does. You can also answer in your own words. Once you say yes, the page shows that your Mac is lent, to whom and until about when.
 
-sb tells you when you can have it back, even if the agent failed or is gone: on the page, as a notice on the Mac, and on your paired Android phone. Turn phone notices on from the page on that phone. If the agent needs longer, your phone hears the new time.
+sb tells you when you can have it back, even if the agent failed or is gone: on the page, as a notice on the Mac, and on your paired Android phone. Turn on **Phone notices** in the settings of the page [on that phone](/pi-straw-boss/docs/guide/phone/#notices-while-the-page-is-closed). If the agent needs longer, your phone hears the new time.
 
 The agent keeps your Mac between two pieces of work, so the notice comes once nobody has used your screen for 5 minutes. You get it once for each loan. If an agent uses the screen again later, the page shows it and no notice comes.
 
