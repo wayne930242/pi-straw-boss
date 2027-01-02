@@ -182,7 +182,7 @@ A plan covers all repositories of its home. Its events are in `<state>/ship/_pla
 
 ### Invariants
 
-Each is a test. A random run of calls, crashes and results checks them all. For the targets a judge beside it knows the world alone: what stands there and who put it there, what sb told, and each `go`. After every command, what it went over was sb's own, was held by the new version, or was told and then let go. And a hold that speaks of a change by hand names a commit that somebody did put there. What luck does not reach has a script of its own under the same judge.
+Each is a test. A random run of calls, crashes and results checks them all. For the targets a judge beside it knows the world alone: what stands there and who put it there, what sb told, and each `go`. After every command, what it went over was sb's own, was held by the new version, or was told and then let go. And a hold that speaks of a change by hand names a commit that somebody did put there. What luck does not reach has a script of its own under the same judge. One more run drives the lane and the targets together under both judges, and adds what only the joined flow can break: nothing is sent to a target whose content did not pass the gate in the world.
 
 1. A repository has at most one unfinished join, and a target at most one unfinished deploy or undo.
 2. An entry is in at most one unfinished join.

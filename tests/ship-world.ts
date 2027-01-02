@@ -106,7 +106,7 @@ export class ShipWorld {
 	}
 	/** Waits for the tabs that open and close beside the lane, and lets each agent act once more. True when something came of it. */
 	async #act(): Promise<boolean> {
-		if (!this.agent || !this.tabbed.length && !this.kinds().includes("run:read") && !this.kinds().includes("run:joiner")) return false;
+		if (!this.agent || !this.tabbed.length && !this.kinds().includes("run:read") && !this.kinds().includes("run:joiner") && !this.kinds().includes("run:deployer")) return false;
 		const moving = () => Object.values(this.state.runs).filter(isTab).some((r: Run) => existsSync(join(runDir(this.home, r.run), SEAT)) && (r.end !== undefined || !existsSync(join(runDir(this.home, r.run), HERE))));
 		for (let i = 0; i < 1500 && moving() && !this.dead; i++) { if (i % 50 === 49) await this.ship.look(); await pause(2); }
 		const before = this.events.length;
@@ -161,14 +161,16 @@ export class ShipWorld {
 		appendFileSync(join(runDir(dir, run), "out.log"), `${done.stdout}${done.stderr}`);
 		writeFileSync(join(runDir(dir, run), "exit.json"), JSON.stringify({ code: done.status, at: this.now }));
 	}
-	/** Lets the held command of this name go on, for real or as told. */
+	/** Lets the held command of this name, or this run, go on, for real or as told. */
 	release(command: string, play: Exclude<Play, "held"> = "real"): void {
-		const [run, c] = [...this.#held].find(([, x]) => x.command === command) ?? [];
+		const [run, c] = [...this.#held].find(([run, x]) => x.command === command || run === command) ?? [];
 		if (!run || !c) throw new Error(`nothing held runs ${command}`);
 		this.#held.delete(run);
 		if (play === "real") this.#real(run, c.dir, c);
 		else if (play !== "lost") { appendFileSync(join(runDir(c.dir, run), "out.log"), play.out ?? ""); writeFileSync(join(runDir(c.dir, run), "exit.json"), JSON.stringify({ code: play.code, at: this.now })); }
 	}
+	/** The held runs, oldest first: two may have the same command. */
+	get held(): string[] { return [...this.#held.keys()]; }
 	get running(): string[] { return [...this.#held.values()].map((x) => x.command); }
 
 	/** The registry's folder, once there is one. */
