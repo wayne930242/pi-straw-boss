@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Why } from "../contracts/ship.ts";
 import { lineNames } from "../lines.ts";
 import { recordRelease, releaseRecorded } from "../pool/releases.ts";
-import { cutOf, decide } from "./decision.ts";
+import { cutOf, decide, proof } from "./decision.ts";
 import type { Body, Result } from "./events.ts";
 import { openTabs, type Run, type State, type Version } from "./fold.ts";
 import { baseRef, checkoutAt, contains, git, remoteOf, shaOf, umbrellaAt } from "./git.ts";
@@ -48,7 +48,7 @@ export function createDeploys(d: PartDeps): Part {
 		const env = { ...commandEnv(d.env), SHIP_REPO: d.name, SHIP_TARGET: key, SHIP_VERSION: version, SHIP_COMMIT: head, SHIP_PREVIOUS: previous, SHIP_CLI: d.cli, SHIP_ROOT: await umbrellaAt(root(), dir), ...(turn ? { SHIP_NODE: process.execPath, SHIP_LIST: d.id, SHIP_RUN: run, SHIP_COMMAND: step, ...(kind === "undo" ? { SHIP_BACK: "the version there failed" } : {}) } : {}) };
 		if (store.closed || st().n !== seen || targetRuns(st(), key).length) return;
 		add({ ev: "run", run, kind, of: key, head, step });
-		d.runner.start(run, { command: turn ? TURN : step, cwd: dir, limitMs: kind === "readback" ? READ_MS : DEPLOY_MS, ...(turn ? { turn: { saw: p.read, words: p.words, read, version: p.now?.version ?? "" } } : {}) }, env);
+		d.runner.start(run, { command: turn ? TURN : step, cwd: dir, limitMs: kind === "readback" ? READ_MS : DEPLOY_MS, ...(turn ? { turn: { saw: proof(p), read, version: p.now?.version ?? "" } } : {}) }, env);
 	}
 	async function fetch(ms = FETCH_MS): Promise<void> {
 		if (now() - fetched < ms) return;
@@ -73,13 +73,18 @@ export function createDeploys(d: PartDeps): Part {
 	const queued = (r: Run): boolean => { const at = runDir(store.dir, r.run); try { return !existsSync(join(at, BEGUN)) && (JSON.parse(readFileSync(join(at, "command.json"), "utf8")) as Command).turn !== undefined; } catch { return false; } };
 	/** When a deploy ended: as its wrapper saw it. Of one that broke off the last sign is its log, else its start; a computer that was down may hear of it hours later. */
 	const endOf = (r: Run, exit: Exit | undefined): number => { if (exit) return exit.at; try { return statSync(join(runDir(store.dir, r.run), "out.log")).mtimeMs; } catch { return r.at; } };
+	/** When the command of a deploy began that waited for its turn. */
+	const begunOf = (r: Run): number | undefined => { try { return Math.max(r.at, Math.floor(statSync(join(runDir(store.dir, r.run), BEGUN)).mtimeMs)); } catch { return undefined; } };
 	async function finish(key: string, r: Run, exit: Exit | undefined): Promise<void> {
-		let result: Result = queued(r) ? (exit && !exit.stopped ? "notnow" : "stopped") : !exit || exit.stopped || (exit.code === null && !exit.late) ? "lost" : exit.late ? "red" : exit.code === 0 ? "ok" : exit.code === 75 ? "notnow" : "red", line = exit && wordOf(store.dir, r.run, result === "red" && !exit.late);
-		const seen = r.kind === "readback" && result === "ok" ? await seenIn(root(), store.dir, r.run, () => fetch(0)) : {};
-		if (seen.said !== undefined) [result, line] = ["red", seen.said];
-		const then = seen.commit ? await runs(key, seen.commit) : [];
-		if (r.kind === "readback" && r.n < (place(st(), key).resumed ?? 0)) return add({ ev: "end", run: r.run, result: "stopped" });
-		add({ ev: "end", run: r.run, result, ...(seen.commit ? { commit: seen.commit } : {}), ...(r.kind === "deploy" ? { ended: endOf(r, exit) } : {}), ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
+		const reads = r.kind === "readback", waited = queued(r), own = `${r.run}/look`, old = () => r.n < (place(st(), key).resumed ?? 0);
+		let result: Result = waited ? (exit && !exit.stopped ? "notnow" : "stopped") : !exit || exit.stopped || (exit.code === null && !exit.late) ? "lost" : exit.late ? "red" : exit.code === 0 ? "ok" : exit.code === 75 ? "notnow" : "red", line = exit && wordOf(store.dir, r.run, result === "red" && !exit.late);
+		// A command that did not begin may have read in its turn why: what it read there counts like any read.
+		const seen = reads ? (result === "ok" ? await seenIn(root(), store.dir, r.run, () => fetch(0)) : {}) : waited && !old() && d.runner.exit(own)?.code === 0 ? await seenIn(root(), store.dir, own, () => fetch(0)) : {};
+		if (reads && seen.said !== undefined) [result, line] = ["red", seen.said];
+		const then = reads && seen.commit ? await runs(key, seen.commit) : [], began = r.kind === "deploy" ? begunOf(r) : undefined;
+		if (reads && old()) return add({ ev: "end", run: r.run, result: "stopped" });
+		add({ ev: "end", run: r.run, result, ...seen, ...(began === undefined ? {} : { began }), ...(r.kind === "deploy" ? { ended: endOf(r, exit) } : {}), ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
+		if (waited && seen.commit) add(...await runs(key, seen.commit));
 	}
 	/** What a commit that was read says: what it stands for, and what follows from it. */
 	async function runs(key: string, commit: string): Promise<Body[]> {
@@ -117,6 +122,7 @@ export function createDeploys(d: PartDeps): Part {
 	async function goOn(key: string, p: Place, x: Try): Promise<void> {
 		const r = st().runs[x.undo ?? x.run], end = r?.end;
 		if (!end) return;
+		if (x.gone) return add(...failed(key, x).filter((e) => e.ev !== "hold"));
 		const age = p.read ? now() - p.read.at : Infinity;
 		const read = async () => {
 			if (p.blind >= LOST) return add(...stop(key, { is: "lost", raw: x.read! }));
@@ -131,12 +137,12 @@ export function createDeploys(d: PartDeps): Part {
 			return add(...await runs(key, x.undo ? x.from!.commit : x.commit));
 		}
 		// Even the first undo needs a read since the command ended. A line that did not let it start may have seen a hotfix: look now, not in a quarter of an hour.
-		const choice = await decide(st(), key, p.read, x);
+		const choice = await decide(st(), key, p, x);
 		if (st().n !== seen) return;
 		if (choice.is === "hold") return add(...(choice.why.is === "lacks" ? stop(key, choice.why, x.run) : failed(key, x, undefined, choice.why))); // his go for what stands there takes up this very undo
 		if (choice.is === "wait" || rests) return;
 		if (x.read && (choice.is === "read" || age >= FRESH_MS)) return read();
-		if (choice.is === "undo") await begin("undo", key, choice.head, x.command, x.from!.version ?? "", p.read?.commit ?? "");
+		if (choice.is === "undo") await begin("undo", key, choice.head, x.command, x.from!.version ?? "", p.there?.commit ?? "");
 	}
 	/** The deployer's look into a failure: true while the target waits for it, as both work in one folder. */
 	async function looked(key: string, f: Failure): Promise<boolean> {
@@ -163,7 +169,7 @@ export function createDeploys(d: PartDeps): Part {
 		if (!t || t.ask || !s.versions.length || (p.look && await looked(key, p.look))) return;
 		if (yesFor(s, key, t) || (!t.deploy && !t.read)) return;
 		const all = ahead(s, key), behind = all.length > 0, r = p.read, age = r ? now() - r.at : Infinity;
-		const choice = await decide(s, key, r);
+		const choice = await decide(s, key, p);
 		if (st().n !== seen) return;
 		const due = choice.is === "deploy" ? choice.next : choice.is === "wait" ? undefined : all.at(-1);
 		if (p.notNow && now() - p.notNow.at < AGAIN_MS && (p.notNow.kind === "readback" || !t.read || (r && choice.is !== "hold"))) return waits(key, p.notNow); // but what runs there is read once: it may be why a turn was not taken
@@ -176,11 +182,11 @@ export function createDeploys(d: PartDeps): Part {
 		}
 		if (!t.deploy) { // something else deploys: sb reads and tells, and its stop goes once the newest is there
 			if (behind && p.behind >= CI_MS && !h) add({ ev: "hold", on: key, why: { is: "readback" }, until: now() + AGAIN_MS });
-			else if (h && mine && !behind && p.read?.ok) add({ ev: "go", on: key });
+			else if (h && mine && !behind && p.read?.answered && p.there?.commit) add({ ev: "go", on: key });
 			return;
 		}
 		if (choice.is === "hold") return add(...stop(key, choice.why, p.lost?.run));
-		if (choice.is === "deploy") await begin("deploy", key, choice.next.commit, t.deploy, choice.next.version, r?.said === undefined ? p.now?.commit : "");
+		if (choice.is === "deploy") await begin("deploy", key, choice.next.commit, t.deploy, choice.next.version, p.there?.commit ?? "");
 	}
 	/** The targets on the base as it was last fetched; a file that does not read leaves those in force. */
 	async function settings(): Promise<void> {

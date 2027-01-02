@@ -47,8 +47,8 @@ export interface Bodies {
 	left: { join: string; why: string };
 	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. For a tab `of` is the join, or the run a deployer looks into, and `step` one line on what it is for. For a target's command `of` is the target and `head` the commit it is about. */
 	run: { run: string; kind: RunKind; of: string; head: string; step: string; on?: "base" };
-	/** `word`: a tab's, but a reader's, which is a `verdict`. `commit`: what a read named, also when it cannot count as live. `ended`: of every deploy, when its wrapper saw it end; of one that broke off, the last write of its log, else its start. */
-	end: { run: string; result: Result; exit?: number; line?: string; word?: Word; commit?: string; ended?: number };
+	/** `word`: a tab's, but a reader's, which is a `verdict`. `commit`: what a read named, also when it cannot count as live; `said`: its words, where they name none git knows. Both also of a deploy or an undo that did not begin after the read in its turn. `began`: of a deploy that waited for a turn, when its command began. `ended`: of every deploy, when its wrapper saw it end; of one that broke off, the last write of its log, else its start. */
+	end: { run: string; result: Result; exit?: number; line?: string; word?: Word; commit?: string; said?: string; began?: number; ended?: number };
 	verdict: { head: string; ok: boolean; findings: Finding[]; run?: string };
 	back: { entry: string; why: Why; run?: string };
 	/** The targets on the base are others than those in force: from now on these are. */

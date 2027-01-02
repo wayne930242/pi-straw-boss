@@ -71,7 +71,7 @@ sb takes the first such word that names a commit of the repository.
 A full 40-digit id ends the search, even when git does not know it.
 A date, a version number or a page that merely answers proves nothing.
 If `read` exits with 0 and names no commit that git knows, something unknown runs there: sb deploys nothing over it, holds the target and quotes what was printed.
-After you have looked, Go on lets the next deploy or undo take its place once, even if the program prints a different uptime each time.
+After you have looked, Go on lets the next deploy or undo take its place once, even if the program prints a different uptime each time. If that command says "not now" with 75, your Go on stays for its next try.
 Only Go on for this very stop does that. Ending your own pause, or going on after another stop, does not: sb first tells you what is there, and asks again.
 If a new read names a known commit, that permission ends and sb checks the commit instead.
 
@@ -93,13 +93,14 @@ version=$(curl -fsS "https://test.example/version") && git rev-list -n 1 "v$vers
 
 One `read` may take two minutes.
 Before a deploy, one that fails is made again 20 seconds later, as the program may just restart. If it fails twice, sb takes the target for broken and deploys the newer version.
+What the target answered last still counts then: if that was no commit git knows, or a fix the newer version lacks, sb holds the target and tells you first.
 After a deploy sb asks every 20 seconds, for at most ten minutes; otherwise it asks every 15 minutes.
 
 A version counts as live when the running commit contains it.
 If you reset the base, a version missing from the new history does not count as live.
 Before each deploy, sb checks that the version it picked contains what runs there.
-A release commit made on top of the version can stand for it if its committer date is no later than the end of `deploy`, also when that deploy failed.
-Make it once and reuse it. A later hotfix is a change of its own: sb holds the target and names both times.
+A release commit made on top of the version can stand for it if its committer date lies between the start of that version's first `deploy`, on any target, and the end of `deploy` on this one, also when that deploy failed.
+Make it once and reuse it. A hotfix made before or after that is a change of its own: sb holds the target and names the times.
 So a `deploy` that only starts a build has to wait until that build has made its release commit.
 The date is all sb has to go by. A fix that somebody commits on top of a version while its `deploy` still runs, and puts there by hand, counts as that version, and the next one goes over it.
 
@@ -108,9 +109,10 @@ The date is all sb has to go by. A fix that somebody commits on top of a version
 1. Before every attempt to go back, sb reads the target after the last command has ended, and again when its turn comes.
    If the commit is neither the failed one nor what ran before, sb stops and tells the lead or tower instead of overwriting it.
    If `read` names no commit that git knows, sb stops as well, and Go on lets it go back.
+   Take the target out of `ship.json` while sb is stopped there, and it no longer tries to go back.
    Otherwise sb runs `deploy` with the previous good version and reads until exactly that commit answers.
 2. It opens an agent that reads the log and decides: try once more, name the change at fault, or hold the target.
-3. The owner of the change at fault hears of it. The next version that is merged is tried.
+3. The owner of the change at fault hears of it. The next version that is merged is tried, also one merged while sb waited to go back.
 
 The list shows that agent at the target, and it has an hour at most.
 A version whose deploy failed is never called live, even if it still answers, until a later deploy of it passes.

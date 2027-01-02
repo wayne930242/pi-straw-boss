@@ -110,7 +110,7 @@ export class ShipWorld {
 		};
 	}
 	#real(run: string, dir: string, c: { command: string; cwd: string; env: NodeJS.ProcessEnv }): void {
-		const done = spawnSync("sh", ["-c", c.command], { cwd: c.cwd, env: { ...GIT, ...c.env }, encoding: "utf8" });
+		const done = spawnSync("sh", ["-c", c.command], { cwd: c.cwd, env: { ...GIT, GIT_COMMITTER_DATE: new Date(this.now).toISOString(), ...c.env }, encoding: "utf8" });
 		appendFileSync(join(runDir(dir, run), "out.log"), `${done.stdout}${done.stderr}`);
 		writeFileSync(join(runDir(dir, run), "exit.json"), JSON.stringify({ code: done.status, at: this.now }));
 	}

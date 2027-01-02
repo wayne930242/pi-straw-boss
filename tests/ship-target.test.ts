@@ -361,8 +361,8 @@ test("an alone version goes by itself, is not undone, and its repair ships in on
 	assert.deepEqual([deploys().at(-1), at()], ["v6", commitOf("v6")]);
 });
 
-/** Date the cut by the fixture clock, not the computer's date. */
-const makeCut = 'GIT_COMMITTER_DATE=2027-01-04T09:00:00Z git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"';
+/** The fixture dates it by its own clock. */
+const makeCut = 'git commit-tree "$SHIP_COMMIT^{tree}" -p "$SHIP_COMMIT" -m "cut $SHIP_VERSION"';
 test("a stable cut stands for its version, and the way back finds the same one", async () => {
 	const cut = `v=$(git -C "$SHIP_ROOT" rev-parse "cut/$SHIP_VERSION" 2>/dev/null) || { v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; v=$(git rev-parse "cut/$SHIP_VERSION"); }; echo "$v" > "$HOME/test"`;
 	await open({ test: { deploy: cut, read: READ } });
@@ -379,7 +379,7 @@ test("a deploy with a stable cut that broke off and came through stands for its 
 	const cut = `v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; echo "$v" > "$HOME/test"`;
 	await open({ test: { deploy: cut, read: READ } });
 	await ship();
-	w.play = (c) => { if (c !== cut) return "real"; const { cwd, env } = w.ran.at(-1)!; execFileSync("sh", ["-c", cut], { cwd, env: { ...process.env, ...env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example" } }); return "lost"; };
+	w.play = (c) => { if (c !== cut) return "real"; const { cwd, env } = w.ran.at(-1)!; execFileSync("sh", ["-c", cut], { cwd, env: { ...process.env, ...env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@acme.example", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@acme.example", GIT_COMMITTER_DATE: new Date(w.now).toISOString() } }); return "lost"; };
 	await ship();
 	assert.deepEqual([view().now?.version, view().now?.foreign, entry(2).state], ["v2", undefined, "live"]);
 	w.play = () => "real";
@@ -565,7 +565,7 @@ test("a cut dated after the end of its command is held with the rule and both ti
 	await ship(); w.play = () => "real"; await ship();
 	const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
 	assert.equal(view().hold?.why.is, "by-hand");
-	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} was made at ${utc(w.now + 30 * SEC)} UTC. Only a commit made before the deploy of v2 ended, at ${utc(w.now)} UTC, counts as v2`), w.told[0]!.text);
+	assert.ok(w.told[0]!.text.includes(`${at()!.slice(0, 7)} was made at ${utc(w.now + 30 * SEC)} UTC. Only a commit made while v2 was deployed, from ${utc(w.now)} UTC to ${utc(w.now)} UTC, counts as v2`), w.told[0]!.text);
 });
 
 test("not now is no failure of an undo, however often its command and its read say it", async () => {
@@ -736,6 +736,117 @@ test("after an alone version the lane merges nothing until CI's target runs it",
 	assert.equal(w.state.versions.length, 2);
 });
 
+/** What a target answers stays what is there while it does not answer. */
+const off = (key = "test", text = at(key)) => { w.play = (c) => (c === readOf(key) && at(key) === text ? { code: 22, out: "curl: (22) 502\n" } : "real"); };
+for (const way of ["read before", "put there in his pause", "a hotfix"]) test(`what a target answered last still counts while it is down (${way})`, async () => {
+	await open({ test: T }); await ship();
+	if (way === "put there in his pause") await press({ act: "hold", on: "test" });
+	put("test", way === "a hotfix" ? hotfix("v1") : "1.4.1-hotfix");
+	const his = at()!; await w.later(16 * MIN); off();
+	await ship(); await w.later(MIN);
+	if (way === "put there in his pause") { await go("test", "boss"); await w.settle(); await w.later(20 * SEC); }
+	assert.deepEqual([at(), view().hold?.why.is, deploys()], [his, way === "a hotfix" ? "by-hand" : "lacks", ["v1"]]);
+	assert.ok(w.told.some((m) => /test are held/.test(m.text) && m.text.includes(his.slice(0, 7))));
+	if (way === "a hotfix") return;
+	await go(); await w.settle(); await w.later(20 * SEC);
+	assert.equal(at(), commitOf("v2"), "told and let go: a target that is down takes its repair");
+});
+
+for (const way of ["a deploy", "the way back"]) test(`a command that failed may have changed nothing: until the target answers, ${way} keeps the fix from before it`, async () => {
+	await open({ test: T }); await ship();
+	const fix = hotfix("v1"), { dir } = w.branch("fix/back", { "back.txt": "1\n" }); put("test", fix);
+	git(dir, "merge", "-q", "-m", "back", fix); await w.review(dir); await w.later(2 * MIN);
+	let down = false, full = true;
+	w.play = (c) => (c === readOf("test") && down ? { code: 22, out: "curl: (22) 502\n" } : c === deployOf("test") && (full || given()) ? (down = true, { code: 1, out: "error: no disk\n" }) : "real");
+	await w.call({ cwd: dir }); await w.settle(); for (let i = 0; i < 3; i++) await w.later(20 * SEC);
+	assert.deepEqual([deploys(), view().hold?.why.is, at()], [["v1", "v2", ""], "undo", fix], "neither v2 nor the way back touched it, and it answers no more");
+	await endDeployer("blame"); if (way === "a deploy") reset();
+	await ship(); full = false; await go(); await w.settle(); for (let i = 0; i < 3; i++) await w.later(20 * SEC);
+	assert.deepEqual([at(), deploys().slice(3)], [fix, [way === "a deploy" ? "v2" : "v3", ""]], "the newest that holds it, then back to it");
+});
+
+test("what a turn read before it stood back counts, also when the target is down afterwards", async () => {
+	await lined((c) => (isTurn(c) ? "held" : "real"));
+	put("test", git(w.root, "rev-parse", "main")); await ship();
+	assert.equal(await look(runs("deploy")[0]!.run), 0);
+	put("test", commitOf("v1")); w.release(w.running[0]!, { code: 0 }); await w.settle(); await ship();
+	put("test", "1.4.1-hotfix");
+	assert.equal(await look(runs("deploy")[1]!.run), 75);
+	off(); w.release(w.running[0]!, { code: 75 });
+	for (let i = 0; i < 4; i++) await w.later(16 * MIN);
+	assert.deepEqual([at(), view().hold?.why.is, runs("deploy").length], ["1.4.1-hotfix", "lacks", 2]);
+});
+
+for (const way of ["words", "his pause", "75"]) test(`a repair merged while the undo waits goes next (${way})`, async () => {
+	await open({ test: T }); await ship();
+	let shut = way === "75";
+	w.play = (c) => (c !== deployOf("test") ? "real" : given() === "v2" ? (way === "his pause" ? "held" : (put("test", way === "words" ? "down for maintenance" : commitOf("v2")), { code: 1, out: "error: migration\n" })) : shut ? { code: 75, out: "closed\n" } : "real");
+	await ship();
+	if (way === "his pause") { await press({ act: "hold", on: "test" }); put("test", commitOf("v2")); w.release(deployOf("test"), { code: 1 }); await w.settle(); }
+	await w.later(30 * MIN); await ship(); shut = false;
+	if (way === "75") await w.later(16 * MIN); else { await go("test", "boss"); await w.settle(); }
+	assert.equal(of("failed")[0]?.undone, "v1");
+	await endDeployer("blame");
+	assert.deepEqual([at(), view().now?.version, entry(2).state], [commitOf("v3"), "v3", "live"]);
+});
+
+test("words on a target that waits for another are asked about only once a version could go there", async () => {
+	await open({ test: T, prod: { ...T, after: "test" } }); await ship();
+	put("prod", "1.4.1-hotfix"); await w.later(16 * MIN);
+	await press({ act: "hold", on: "test" }); await ship(); await w.later(16 * MIN);
+	assert.deepEqual([view("prod").hold, view("prod").waits, view("prod").said], [undefined, true, "it names no commit: 1.4.1-hotfix"]);
+	await w.later(2 * MIN); put("prod", "1.5.0-other"); await go("test", "boss"); await w.settle(); await w.later(16 * MIN);
+	assert.deepEqual([at("prod"), view("prod").hold?.why], ["1.5.0-other", { is: "lacks", raw: "it names no commit: 1.5.0-other" }]);
+});
+
+for (const way of ["before the deploy", "while it waited for its turn"]) test(`a fix committed on a version ${way} is no cut of it`, async () => {
+	await open({ test: T }); await ship();
+	if (way !== "before the deploy") mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
+	let shut = way === "before the deploy";
+	w.play = (c) => (isTurn(c) ? "held" : c !== deployOf("test") || given() !== "v2" ? "real" : shut ? { code: 75, out: "closed\n" } : (put("test", fix), { code: 1, out: "error: smoke\n" }));
+	await ship(); await w.later(5 * MIN);
+	const began = () => new Date(w.now).toISOString().slice(0, 19).replace("T", " "), fix = on("v2", w.now);
+	await w.later(5 * MIN); shut = false;
+	if (way === "before the deploy") await w.later(6 * MIN);
+	else { assert.equal(await look(runs("deploy")[1]!.run), 0); put("test", fix); w.release(w.running[0]!, { code: 1 }); await w.settle(); }
+	assert.deepEqual([at(), view().hold?.why.is], [fix, "by-hand"]);
+	assert.ok(view().hold!.why.raw!.includes(`Only a commit made while v2 was deployed, from ${began()} UTC`), view().hold!.why.raw ?? "");
+});
+
+test("a cut that one target's deploy made counts on the next target too", async () => {
+	const cut = `v=$(git rev-parse -q --verify "cut/$SHIP_VERSION^{commit}") || { v=$(${makeCut}); git tag "cut/$SHIP_VERSION" "$v"; }; echo "$v" > "$HOME/$SHIP_TARGET"`;
+	await open({ test: { deploy: cut, read: T.read }, prod: { deploy: cut, read: T.read, after: "test" } });
+	w.play = (c) => (c.includes("git tag") && w.ran.at(-1)!.env.SHIP_TARGET === "prod" && w.now < Date.UTC(2027, 0, 4, 10) ? { code: 75 } : "real");
+	await ship(); for (let i = 0; i < 6; i++) await w.later(16 * MIN);
+	assert.deepEqual([view("prod").now?.version, view("prod").now?.commit === view().now?.commit, view("prod").hold], ["v1", true, undefined]);
+});
+
+test("no version is called live where one stands failed", async () => {
+	await open({ test: T }); await ship();
+	assert.deepEqual(w.ship.views()[0]!.versions.map((v) => v.live.length), [1]);
+	broken({ code: 1, out: "error: disk full\n" }); await ship();
+	assert.deepEqual([view().undoFrom, w.ship.views()[0]!.versions.map((v) => v.live.length)], ["v2", [0, 0]]);
+});
+
+test("an undo held for words ends with its target, and is told once", async () => {
+	await open({ test: T }); await ship();
+	w.play = (c) => (c === deployOf("test") && given() === "v2" ? (put("test", "down"), { code: 1, out: "error\n" }) : "real"); await ship();
+	w.push({ ".straw-boss/ship.json": JSON.stringify({ gate: ["true"], targets: {} }) }); await ship(); await w.later(HOUR);
+	assert.deepEqual([w.told.length, w.state.holds, w.state.targets!.test!.tries, of("failed").length, at()], [1, {}, undefined, 1, "down"]);
+});
+
+for (const way of ["a deploy", "an undo"]) test(`a go for words stays while the command says not now (${way})`, async () => {
+	await open({ test: T }); await ship();
+	let shut = true;
+	w.play = (c) => (c !== deployOf("test") ? "real" : way === "an undo" && given() === "v2" ? (put("test", "down"), { code: 1, out: "error\n" }) : shut ? { code: 75, out: "closed\n" } : "real");
+	if (way === "a deploy") put("test", "down");
+	await ship(); await go(); await w.settle();
+	for (let i = 0; i < 3; i++) await w.later(16 * MIN);
+	assert.deepEqual([at(), w.told.filter((m) => m.text.includes("names no commit")).length], ["down", 1]);
+	shut = false; await w.later(16 * MIN);
+	assert.equal(at(), commitOf(way === "an undo" ? "v1" : "v2"));
+});
+
 test("without a read there is no way to check an undo", async () => {
 	await open({ test: { deploy: T.deploy } });
 	await ship(); failing(["v2"]); await ship();
@@ -788,7 +899,9 @@ async function lined(play: (command: string) => Play): Promise<void> {
 }
 const isTurn = (c: string) => c.includes(" turn run "), turns = (kind: string) => w.ran.filter((r) => isTurn(r.command) && w.state.runs[r.run]?.kind === kind);
 
-const look = async (run: string) => runShipLook(["look", "--id", `${basename(w.home)}/${run}`], { stateDir: w.stateDir, env: { PATH: process.env.PATH, HOME: w.dir }, err: () => {} });
+/** Its turn comes: 0 where its command begins, which the fixture dates by its own clock. */
+const look = async (run: string): Promise<number> => { const code = await turnOf(run), at = join(runDir(w.home, run), BEGUN); if (!code) utimesSync(at, w.now / 1000, w.now / 1000); return code; };
+const turnOf = (run: string) => runShipLook(["look", "--id", `${basename(w.home)}/${run}`], { stateDir: w.stateDir, env: { PATH: process.env.PATH, HOME: w.dir }, err: () => {} });
 for (const kind of ["deploy", "undo"]) test(`his pause stops ${kind} in its turn even with the server away`, async () => {
 	await open({ test: T }); await ship();
 	mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });

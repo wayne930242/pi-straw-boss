@@ -5,7 +5,10 @@ import type { Entry, Hold, Run, State, Version } from "./fold.ts";
 // The targets of a repository as its events give them (docs/specs/2027-01-01-ship-registry.md, "Deploys"): what was read there, what he allowed, what runs or failed, and which version is next. Pure. What needs git is asked in deploy.ts.
 
 export interface Ran { commit: string; version?: string }
-export interface Reading { commit?: string; said?: string; failed: number }
+/** What a target answered: a commit git knows, or words that name none. */
+export interface There { commit?: string; said?: string }
+/** Whether the last read brought an answer, and how many failed one after another. What it answered is `Place.there`. */
+export interface Reading { answered: boolean; failed: number }
 /** How long the new version has to answer. */
 export const BACK_MS = 10 * 60_000;
 /** The failed version while sb waits to go back, including the wait for the first undo. */
@@ -14,8 +17,8 @@ export function undoFrom(s: State, x: Try | undefined): string | undefined {
 }
 /** The one answer to "which version failed there and stands unproven": for the list, the replies and the messages. */
 export const failedOn = (s: State, target: string): string | undefined => undoFrom(s, place(s, target).tries) ?? place(s, target).left;
-/** What is known to run there: nothing after a failure or an answer that no commit explains, as the last good read is older than that. */
-export const nowOn = (s: State, target: string): Place["now"] => { const { now, read } = place(s, target); return failedOn(s, target) || read?.said !== undefined || (read?.commit && read.commit !== now?.commit) ? undefined : now; };
+/** What is known to run there: nothing after a failure, after words, or before the first answer since a command. */
+export const nowOn = (s: State, target: string): Place["now"] => { const { now, there } = place(s, target); return failedOn(s, target) || there?.commit !== now?.commit ? undefined : now; };
 /** A deploy on its way: from its start until the version was read there, or what came of its failure is written. */
 export interface Try {
 	/** The run of the deploy. */ run: string;
@@ -26,9 +29,11 @@ export interface Try {
 	/** Awake time without the answer it waits for, since the deploy or the undo ended. */ spent: number;
 	/** The undo that runs or ran last, and the last read-back before the first one. */ undo?: string; bad?: string;
 	/** Undos that broke off one after another. */ broke: number;
+	/** Its target left the settings while sb held the undo. Somebody was told then, so it ends without another word. */ gone?: true;
 }
 export interface Failure extends Omit<Bodies["failed"], "target"> { at: number; /** What the step started from. */ since?: string }
 export interface Place {
+	/** What the target last answered since the last command that ran there. A read that fails does not change it, nor does a command that said 75 or never began. Every question about what would be overwritten goes by this alone. */ there?: There;
 	/** What the last good read named, and since when; the newest version it contains. */ now?: Ran & { foreign?: true; failed?: string; at: number }; upto?: string;
 	/** Versions below `upto` that the commit lacks after a base reset. */ missing?: string[];
 	/** Since when each set of versions is live, oldest first. */ since: { upto: string; at: number; missing?: string[] }[];
@@ -46,8 +51,8 @@ export interface Place {
 	/** A deployer looks into it. */ look?: Failure;
 	/** Its deploy broke off without a word, so often: the target is read before anything else. */ lost?: { times: number; run: string; version: string };
 	/** Reads that broke off one after another. */ blind: number;
-	/** The last read since a command changed the target. `n`: the event it began with. `said`: it ended well and named no commit git knows. `failed`: how many failed one after another. */ read?: Reading & { n: number; at: number; ok: boolean };
-	/** What `read` answered names nothing git knows. `held`: sb held the target for it and quoted it. `let`: a go lifted that very hold, so the next command may go over it. Both end with that command and with a read that names a commit; sb holds only while something waits, so neither outlives that. */ words?: "held" | "let";
+	/** The last read since a command. `n`: the event it began with. */ read?: Reading & { n: number; at: number };
+	/** `there` is words. `held`: sb held the target for them and quoted them. `let`: a go lifted that very hold, so the next command that runs may go over them. Both end with that command, with a read that names a commit and with his pause. */ words?: "held" | "let";
 	/** The version whose deploy failed and was not undone, until a read names a commit or another deploy passes: what was read before it says nothing of now. */ left?: string;
 	/** A read already in flight when the target resumed is too old, even if it ends later. */ resumed?: number;
 	/** Awake time a target that something else deploys to is behind. */ behind: number;
@@ -121,7 +126,7 @@ export function foldTargets(s: State, e: ShipEvent, lifted?: Hold): void {
 			const p = place(s, e.target), up = rank(e.upto) > rank(p.upto), on = up && (p.tries ? covers(e, p.tries.version) : (!p.lost || covers(e, p.lost.version)) && rank(e.upto) >= rank(p.failed.at(-1)?.version)), kept = p.since.filter((x) => covers(e, x.upto)), ran: Ran = { commit: e.commit, ...(e.version ? { version: e.version } : {}) }, own = s.versions.find((v) => v.version === (e.version ?? e.failed));
 			put(e.target, {
 				...(!p.tries && !p.lost && rank(e.upto) < rank(p.upto) ? { reverted: true as const } : {}),
-				now: { ...ran, ...(e.foreign ? { foreign: true } : {}), ...(e.failed ? { failed: e.failed } : {}), at: p.now?.commit === e.commit ? p.now.at : e.at }, since: [...kept, ...(e.upto && rank(e.upto) > rank(kept.at(-1)?.upto) ? [{ upto: e.upto, at: e.at, ...(e.missing ? { missing: e.missing } : {}) }] : [])].slice(-KEPT),
+				there: { commit: e.commit }, now: { ...ran, ...(e.foreign ? { foreign: true } : {}), ...(e.failed ? { failed: e.failed } : {}), at: p.now?.commit === e.commit ? p.now.at : e.at }, since: [...kept, ...(e.upto && rank(e.upto) > rank(kept.at(-1)?.upto) ? [{ upto: e.upto, at: e.at, ...(e.missing ? { missing: e.missing } : {}) }] : [])].slice(-KEPT),
 				...(e.upto ? { upto: e.upto } : {}), ...(e.missing ? { missing: e.missing } : {}), ...(e.version ? { good: ran } : {}), ...(own && own.commit !== e.commit ? { cuts: Object.fromEntries([...Object.entries(p.cuts).filter(([c]) => c !== e.commit), [e.commit, own.version]].slice(-KEPT)) } : {}), broken: p.broken.filter((v) => !covers(e, v)), ...(on ? { row: [] } : {}), ...(up ? { behind: 0 } : {}),
 			}, "left", ...(on ? (["tries", "bar", "lost", "again", "look"] as const) : []), ...(e.upto ? [] : (["upto"] as const)), ...(e.missing ? [] : (["missing"] as const)));
 			if (e.label) s.versions = s.versions.map((v) => (v.version === e.upto ? { ...v, label: e.label! } : v));
@@ -129,7 +134,7 @@ export function foldTargets(s: State, e: ShipEvent, lifted?: Hold): void {
 		}
 		case "failed": {
 			const p = place(s, e.target), { v: _v, n: _n, ev: _ev, by: _by, target, ...what } = e, one: Failure = { ...what, ...(p.tries?.since ? { since: p.tries.since } : {}) };
-			put(target, { failed: [...p.failed, one].slice(-FAILURES), bar: e.n, row: [...p.row.filter((v) => v !== e.version), e.version], look: one, broken: [...p.broken.filter((v) => v !== e.version), ...(e.why.is === "deploy" ? [e.version] : [])], ...(e.undone ? {} : { left: e.version }) }, "tries", "lost", "notNow", ...(p.good?.version === e.version ? (["good"] as const) : []));
+			put(target, { failed: [...p.failed, one].slice(-FAILURES), bar: s.runs[e.run]?.end?.n ?? e.n, row: [...p.row.filter((v) => v !== e.version), e.version], look: one, broken: [...p.broken.filter((v) => v !== e.version), ...(e.why.is === "deploy" ? [e.version] : [])], ...(e.undone ? {} : { left: e.version }) }, "tries", "lost", "notNow", ...(p.good?.version === e.version ? (["good"] as const) : []));
 			break;
 		}
 		case "blame": {
@@ -139,12 +144,12 @@ export function foldTargets(s: State, e: ShipEvent, lifted?: Hold): void {
 			return;
 		}
 		case "hold":
-			if (e.by !== "boss" && s.targets?.[e.on]) put(e.on, e.why.is === "lacks" && place(s, e.on).read?.said !== undefined ? { words: "held" } : {}, "look");
+			if (e.by !== "boss" && s.targets?.[e.on]) put(e.on, e.why.is === "lacks" && place(s, e.on).there?.said !== undefined ? { words: "held" } : {}, "look");
 			return;
 		case "go": // what only lifted his pause over another stop, or what sb lifts itself, begins nothing anew
 			if (!s.holds[e.on] && s.targets?.[e.on]) {
-				const p = place(s, e.on), told = lifted?.by !== "boss" && lifted?.why.is === "lacks" && p.words === "held";
-				if (e.by !== "sb") put(e.on, { row: [], blind: 0, behind: 0, resumed: e.n, ...(told ? { words: "let" } : {}) }, "bar", "look", "lost", "again", "notNow", "read", "reverted", ...(told ? [] : (["words"] as const)));
+				const p = place(s, e.on), told = lifted?.by !== "boss" && lifted?.why.is === "lacks" && p.words === "held", keeps = told || (p.words === "let" && lifted?.by !== "boss"); // one he gave before, and no command ran since
+				if (e.by !== "sb") put(e.on, { row: [], blind: 0, behind: 0, resumed: e.n, ...(told ? { words: "let" } : {}) }, "bar", "look", "lost", "again", "notNow", "read", "reverted", ...(keeps ? [] : (["words"] as const)));
 				else put(e.on, p.tries ? { resumed: e.n } : {}, ...(p.tries ? (["read"] as const) : []), ...(lifted?.by === "boss" ? (["words"] as const) : []));
 			}
 			return;
@@ -162,10 +167,10 @@ function started(s: State, e: Extract<ShipEvent, { ev: "run" }>, put: Put): void
 		s.runs = Object.fromEntries(Object.entries(s.runs).filter(([k, r]) => r.kind !== "readback" || r.of !== e.of || !r.end || named.has(k)));
 	} else if (e.kind === "undo") {
 		const bad = Object.values(s.runs).findLast((r) => r.kind === "readback" && r.of === e.of && r.end && r.n > (s.runs[p.tries?.run ?? ""]?.n ?? 0))?.run;
-		if (p.tries) put(e.of, { tries: { ...p.tries, undo: e.run, spent: 0, ...(p.tries.undo || !bad ? {} : { bad }) } }, "read", "words");
+		if (p.tries) put(e.of, { tries: { ...p.tries, undo: e.run, spent: 0, ...(p.tries.undo || !bad ? {} : { bad }) } }, "read");
 	} else {
-		const v = s.versions.findLast((x) => x.commit === e.head), from = p.read?.said !== undefined ? undefined : p.read?.ok && p.now && !p.now.failed ? p.now : p.good, read = targetsOf(s)[e.of]?.read;
-		if (v) put(e.of, { tries: { run: e.run, version: v.version, commit: v.commit, command: e.step, ...(read ? { read } : {}), ...(p.read?.commit ? { previous: p.read.commit } : {}), ...(from ? { from: { commit: from.commit, ...(from.version ? { version: from.version } : {}) } } : {}), ...(p.upto ? { since: p.upto } : {}), spent: 0, broke: 0 } }, "read", "words");
+		const v = s.versions.findLast((x) => x.commit === e.head), at: Ran & { failed?: string } | undefined = p.there?.commit === undefined || p.there.commit === p.now?.commit ? p.now : { commit: p.there.commit }, from: Ran | undefined = p.there?.said !== undefined ? undefined : at && !at.failed ? at : p.good, read = targetsOf(s)[e.of]?.read;
+		if (v) put(e.of, { tries: { run: e.run, version: v.version, commit: v.commit, command: e.step, ...(read ? { read } : {}), ...(p.there?.commit ? { previous: p.there.commit } : {}), ...(from ? { from: { commit: from.commit, ...(from.version ? { version: from.version } : {}) } } : {}), ...(p.upto ? { since: p.upto } : {}), spent: 0, broke: 0 } }, "read");
 	}
 }
 function finished(s: State, e: Extract<ShipEvent, { ev: "end" }>, put: Put): void {
@@ -179,6 +184,8 @@ function finished(s: State, e: Extract<ShipEvent, { ev: "end" }>, put: Put): voi
 	const p = place(s, r.of), deploys = r.kind !== "readback", waits = e.result === "notnow" && (deploys || !p.tries || undoFrom(s, p.tries) !== undefined);
 	if (waits) put(r.of, { notNow: { since: p.notNow?.since ?? e.at, at: e.at, line: e.line ?? "", run: r.run, kind: r.kind } });
 	else if (e.result === "ok" || e.result === "red") { if (deploys || p.notNow?.kind === "readback") put(r.of, {}, "notNow"); }
+	if (e.commit !== undefined || e.said !== undefined) put(r.of, { there: e.commit !== undefined ? { commit: e.commit } : { said: e.said! } }, ...(e.commit !== undefined ? (["words"] as const) : []));
+	else if (deploys && e.result !== "notnow" && e.result !== "stopped") put(r.of, {}, "there", "words");
 	if (r.kind === "deploy") {
 		if (waits || e.result === "stopped") put(r.of, {}, "tries");
 		else if (e.result === "lost") put(r.of, { lost: { times: (p.lost?.times ?? 0) + 1, run: r.run, version: p.tries?.version ?? "" } }, "tries", "notNow");
@@ -187,7 +194,7 @@ function finished(s: State, e: Extract<ShipEvent, { ev: "end" }>, put: Put): voi
 	} else if (e.result === "lost") put(r.of, { blind: p.blind + 1 });
 	else if (e.result !== "stopped") {
 		const asked = s.runs[p.tries?.undo ?? p.tries?.run ?? ""]?.end?.at, gap = Math.min(Math.max(0, e.at - (p.read?.at ?? asked ?? e.at)), STEP_MS), idle = e.result === "notnow" && p.tries?.undo !== undefined, late = ahead(s, r.of).length > 0;
-		put(r.of, { blind: 0, read: { n: r.n, at: e.at, ok: e.result === "ok", ...(e.commit ? { commit: e.commit } : {}), ...(e.result === "red" && e.exit === 0 ? { said: e.line ?? "" } : {}), failed: e.result === "red" && e.exit !== 0 ? (p.read?.failed ?? 0) + 1 : 0 }, behind: late ? p.behind + gap : 0, ...(p.tries ? { tries: { ...p.tries, spent: p.tries.spent + (idle ? 0 : gap) } } : {}) }, ...(e.commit ? (["left", "words"] as const) : []));
+		put(r.of, { blind: 0, read: { n: r.n, at: e.at, answered: e.commit !== undefined || e.said !== undefined, failed: e.result === "red" && e.said === undefined ? (p.read?.failed ?? 0) + 1 : 0 }, behind: late ? p.behind + gap : 0, ...(p.tries ? { tries: { ...p.tries, spent: p.tries.spent + (idle ? 0 : gap) } } : {}) }, ...(e.commit ? (["left"] as const) : []));
 	}
 }
 /** The settings in force. A target that asks him is remembered as such, a command he has not said yes to waits from now on, and a stop goes with its target, but not his pause: the target may come back. */
@@ -198,6 +205,10 @@ function take(s: State, settings: Settings, at: number): void {
 		s.targets = { ...s.targets, [k]: now };
 	}
 	const stays = (on: string | undefined) => on === undefined || on === "lane" || on === "settings" || settings.targets[on] !== undefined;
+	for (const [on, h] of Object.entries(s.holds)) {
+		const p = place(s, on);
+		if (!stays(on) && h.by !== "boss" && p.tries && undoFrom(s, p.tries)) s.targets = { ...s.targets, [on]: { ...p, tries: { ...p.tries, gone: true } } };
+	}
 	s.holds = Object.fromEntries(Object.entries(s.holds).filter(([on, h]) => stays(on) || h.by === "boss"));
 	s.owed = s.owed.filter((o) => stays(o.on));
 }
