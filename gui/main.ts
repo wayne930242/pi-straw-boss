@@ -244,7 +244,7 @@ const leaveSettings = () => (depthOf(window.history.state) > 0 ? router.back() :
 const modal = () => document.querySelector(MODAL) !== null;
 // The page's face, route, stream state, and watch live in pagecore.ts, with what the page does when asked (open a session, an alert, a pane, leave or come back to Zen, Escape); this file gives it the parts (the DOM, the lazy chunks, the stream).
 const core = createPage({
-	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace(), showLoan()), leaveSettings, restart: () => started && stream.restart(),
+	view, mode, zenEl: el("zen"), zen: () => zen, withZen, hidden: () => document.hidden, faced: () => (modes.sync(), showFace()), leaveSettings, restart: () => started && stream.restart(),
 	icon, link: (link) => linkBar.net(link), signal: (fresh) => notify.signal(fresh), draw, map: page.show, navigate, layout: () => requestAnimationFrame(page.layout),
 	panels: () => panels, withPanels, withFocus, ade: () => ade, go: (route, instead) => router.go(route, instead), scrolled: () => window.scrollY, scroll: (y) => window.scrollTo({ top: y, behavior: "instant" }), modal, chime: () => notify.chime(),
 });
@@ -256,6 +256,7 @@ let faceShown: Face | undefined;
 function showFace() {
 	const face = view.face(), theme = view.view(), ade = mode.now() === "ade", name = el("view-label");
 	litView(); // the settings page changes the theme of the mode he came from, and names it
+	showLoan(); // its place is the mode's, which this is said after
 	[name.dataset.m, name.textContent] = ade ? ["view_of_ade", m.view_of_ade()] : ["view_of_dashboard", m.view_of_dashboard()];
 	if (face === "zen" && isTheme(theme)) idle(() => void loadTheme(theme).catch(() => undefined)); // fetched once (registry.ts); its parts take effect on leaving
 	if (face === faceShown) return;
