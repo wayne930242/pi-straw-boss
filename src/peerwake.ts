@@ -16,7 +16,7 @@ export const hisWords = (via: string, said: { at: number; part?: boolean }, quot
 
 /** The paused main that `who` names, if any. Without his words an open main of that name comes first, as for any message; with them two of one name are never guessed at. */
 export async function pausedPeer(dir: string, who: string, quoted: boolean, read: () => Promise<{ sessions: readonly Session[]; ps: readonly Pane[] }>): Promise<Sleeping | undefined> {
-	const paused = parkedBy(dir, who), ids = new Set(paused.map(r => r.park.session)), q = who.toLowerCase();
+	const paused = parkedBy(dir, who).sort((a, b) => a.park.session.localeCompare(b.park.session)), ids = new Set(paused.map(r => r.park.session)), q = who.toLowerCase();
 	if (!paused.length || paused[0]!.park.session === who && quoted) return paused[0];
 	const { sessions, ps } = await read(), open = mainsOf(sessions, ps).filter(m => m.id.toLowerCase() === q || m.name.toLowerCase() === q || m.tab.id === who || m.tab.label === who || q.length >= 8 && m.id.toLowerCase().startsWith(q));
 	if (!quoted && open.length) return;
