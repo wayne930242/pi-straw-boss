@@ -76,9 +76,9 @@ const has = (text: string, words: string) => assert.ok(text.includes(words), `«
 const lacks = (text: string, words: string) => assert.ok(!text.includes(words), `«${words}» should not be in: ${text}`);
 const DEV = "harborone22222222222222222";
 
-test("遠端機器 is first in the list's foot with the number that runs on all machines, and only while the snapshot counts machines", async (t) => {
-	const w = await world(t, { open: false }), foot = () => w.part(".ade-list").children.filter((x) => x.classes.has("ade-set"));
-	assert.ok(foot()[0]!.classes.has("ade-machines"));
+test("遠端機器 is first under 更多 in the list's foot with the number that runs on all machines, and only while the snapshot counts machines", async (t) => {
+	const w = await world(t, { open: false }), under = () => w.part(".ade-foot .menu-pop").children;
+	assert.ok(under()[0]!.classes.has("ade-machines"));
 	assert.equal(w.part(".ade-machines").textContent, `${m.mx_short()} ${w.net.machines!.running}`);
 	delete w.net.machines;
 	w.draw();
@@ -104,12 +104,10 @@ test("on a phone a piece opened and left again leaves the tile of the machine he
 	assert.equal(at(), 0);
 });
 
-test("the foot of the list holds in the narrowest list: a short name, no word broken, and in English the notices below", async (t) => {
-	const w = await world(t), css = readFileSync(new URL("../gui/ade.css", import.meta.url), "utf8");
+test("the way in has a short name that is read whole", async (t) => {
+	const w = await world(t);
 	has(w.part(".ade-machines").textContent, m.mx_short());
 	assert.match(w.part(".ade-machines").getAttribute("aria-label") ?? "", new RegExp(`^${m.mx_title()}`));
-	assert.match(css, /\.ade-set, \.ade-list > \.alert-row > button, \.ade-list > \.roster-btn\) \{ white-space: nowrap; \}/);
-	assert.match(css, /html\[data-mode="ade"\]\[lang="en"\] \.ade-list > \.alert-row \{ grid-area: 6 \/ 1 \/ auto \/ -1;/);
 });
 
 test("work: both machines, their groups, the mixed, away, queued, hidden and more, the sent rows and the events", async (t) => {

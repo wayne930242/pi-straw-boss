@@ -132,13 +132,12 @@ test("a visit that could not read the list leaves the number of new ones", async
 });
 
 // ---------- the way in ----------
-test("規定 is first in the list's foot while the snapshot counts rules; an older server's shows none", async (t) => {
-	const w = await world(t, { open: false }), foot = () => w.part(".ade-list").children.filter((x) => x.classes.has("ade-set")).map((x) => x.className);
-	assert.equal(foot()[0], "ade-set ade-tools ade-item ade-rule");
-	assert.equal(w.part(".ade-rule").nextElementSibling!.className, "ade-set ade-tools");
+test("規定 stands in the list's foot before 更多 while the snapshot counts rules; an older server's shows none", async (t) => {
+	const w = await world(t, { open: false }), foot = () => w.part(".ade-foot").children.filter((x) => x.tagName === "button").map((x) => x.className);
+	assert.deepEqual(foot(), ["pz-door", "ade-set ade-tools ade-item ade-rule", "ade-more"]);
 	delete w.net.rules;
 	w.draw();
-	assert.equal(foot()[0], "ade-set ade-tools");
+	assert.deepEqual(foot(), ["pz-door", "ade-more"]);
 });
 test("its number is of the new ones alone, none at 0; it goes as he opens the page, and stands in neither 要你處理 nor the phone's bar", async (t) => {
 	const w = await world(t, { open: false }), rule = () => w.part(".ade-rule");

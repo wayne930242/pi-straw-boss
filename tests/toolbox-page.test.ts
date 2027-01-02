@@ -85,7 +85,7 @@ test("the agent list gives way to the toolbox, not the draft or its route", asyn
 	const w = await open(t, async () => demoToolbox());
 	w.draw(); assert.ok(w.stage.hasAttribute("inert")); assert.ok(w.part(".ade-list").hidden);
 	await w.click(".tb-back"); assert.ok(!w.stage.hasAttribute("inert")); assert.equal(w.part("textarea"), w.draft); assert.equal(w.draft.value, "still writing");
-	assert.equal(page.activeElement, w.part(".ade-tools"));
+	assert.equal(page.activeElement, w.part(".ade-foot > .ade-more"), "its own button is in the menu, which is shut");
 });
 test("a paired desktop gets installed search only, never install, full or edit", async t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });

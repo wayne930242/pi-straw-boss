@@ -174,7 +174,7 @@ test("the switch stands in the map's box in ADE, and the page under it is hidden
 	assert.ok(of('[data-mode="ade"] body:not([data-route="settings"]) #hud > :not(#mode-switch, .alert-row, .hud-pop)').some((r) => /display: none/.test(r.body)));
 });
 
-test("in ADE the header's notices and the button of the lines' roster stand in the list's foot, after the settings, where the Tab key meets them last; in the other modes and on the settings page they are back in their place, whatever the header moved meanwhile", async () => {
+test("in ADE the button of the lines' roster stands in the list's foot and the header's notices under its 更多, before the settings; in the other modes and on the settings page they are back in their place, whatever the header moved meanwhile", async () => {
 	const markup = css("index.html"), shell = new DOMParser().parseFromString(markup.slice(markup.indexOf('<div class="shell"'), markup.indexOf('<section class="zoom')), "text/html").body.firstElementChild as unknown as El;
 	page.body.replaceChildren(shell);
 	const el = (id: string) => page.getElementById(id)! as unknown as HTMLElement, order = () => el("hud").children, was = [...order()].map((x) => x.id);
@@ -189,9 +189,24 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	learn(net);
 	ade.draw(true, net, to, at);
 	const list = shell.querySelector(".ade-list")!;
-	assert.deepEqual(list.children.slice(-4).map((x) => x.id || x.className), ["ade-set ade-tools", "ade-set", "alert-row", "roster-open"]);
+	const foot = list.querySelector(".ade-foot")!, named = (x: El) => x.id || x.className;
+	assert.equal(list.children.at(-1), foot);
+	assert.deepEqual(foot.children.map(named), ["pz-door", "roster-open", "ade-more", "ade-more"]);
+	assert.deepEqual(foot.children.at(-1)!.children.map(named), ["ade-set ade-tools", "alert-row", "ade-set"]);
 	assert.ok(!acts().includes("roster-open"), "the one button, never a copy: its count and what it opens come along");
-	assert.ok(list.querySelector("#link-alerts"));
+	const more = foot.querySelector(".ade-more")!, alert = list.querySelector("#link-alerts")!, pair = list.querySelector("#lan-wait")!;
+	/** What 更多 says with these two as they are. */
+	const asks = (state?: string, pairs = false) => {
+		alert.hidden = state === undefined;
+		if (state) alert.dataset.state = state;
+		pair.hidden = !pairs;
+		ade.draw(true, net, to, at);
+		return [more.hasAttribute("data-asks"), more.getAttribute("aria-label")];
+	};
+	assert.deepEqual(asks(), [false, null]);
+	assert.deepEqual(asks("done"), [false, null], "news that asks nothing of him");
+	for (const on of [asks("waiting"), asks("error"), asks(undefined, true)]) assert.deepEqual(on, [true, `${m.menu_more()} · ${m.ade_needs()}`]);
+	asks();
 	frame("settings", false);
 	frame("session", false);
 	ade.draw(false, net, to, at);
@@ -200,11 +215,13 @@ test("in ADE the header's notices and the button of the lines' roster stand in t
 	assert.deepEqual(acts(), bar);
 });
 
-test("the list's foot is one line: 遠端機器, 規定, 工具箱, 設定, the notices in plain words; no chip on a line of its own", () => {
+test("the list's foot is one line that stays inside the list, and the notices under 更多 are plain words", () => {
 	const sheet = css("ade.css"), rules = rulesOf(sheet), of = (part: string) => rules.filter((r) => r.parts.includes(`html[data-mode="ade"] ${part}`)).map((r) => r.body).join(";");
-	const items = [".ade-machines", ".ade-rule", ".ade-tools", ".ade-set:not(.ade-tools)", ".ade-list > .alert-row", ".ade-list > .roster-btn"];
-	assert.deepEqual(items.map((x) => /grid-area: (5 \/ \d)/.exec(of(x))?.[1]), ["5 / 1", "5 / 2", "5 / 3", "5 / 4", "5 / 5", "5 / 6"], "the frames' order, and a cell each: two in one are drawn over each other");
-	for (const door of [".ade-machines {", ".ade-rule {"]) assert.ok(sheet.indexOf(door) > sheet.indexOf(".ade-tools {"), "a door has both classes, and the later rule places it");
+	assert.match(of(".ade-foot"), /display: flex; min-width: 0;/);
+	assert.doesNotMatch(of(".ade-foot"), /wrap/);
+	for (const rule of [/flex: 0 1 auto/, /min-width: 0/, /overflow: hidden/, /text-overflow: ellipsis/, /white-space: nowrap/]) assert.match(of(".ade-foot > button"), rule);
+	assert.match(of(".ade-foot > .ade-more"), /flex: none/, "a longer word gives way before 更多 does");
+	assert.match(of(".ade-foot > .ade-pop:not(:popover-open)"), /display: none/, "menu.ts shows a shut menu's items in place above 640 px");
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row #link-alerts :is(.link-wide, .link-compact)"), /display: none/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .link-ade"), /display: inline/);
 	assert.match(of(":is(.ade-list, .ade-sheet) .alert-row .tog::before"), /content: none/);

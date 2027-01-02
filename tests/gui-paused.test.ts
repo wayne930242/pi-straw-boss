@@ -19,7 +19,7 @@ import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { fakeHistory, rest } from "./fake-history.ts";
 import { pauseAway, pauseLook, pauseSamples } from "./pause-samples.ts";
 
-// 掛起 on ADE's page (docs/specs/2027-01-01-one-pause.md, sections 1, 2, 8): the door 「掛起 n」 and ⋯ (gui/pausedoor.ts), the pane (gui/paused.ts), the words they share with the foot of a paused conversation (gui/pausewords.ts),
+// 掛起 on ADE's page (docs/specs/2027-01-01-one-pause.md, sections 1, 2, 8): the door 「掛起 n」 in the list's foot (gui/adefoot.ts) and ⋯ (gui/pausedoor.ts), the pane (gui/paused.ts), the words they share with the foot of a paused conversation (gui/pausewords.ts),
 // and the list at the left without paused work, over the made-up rows of tests/pause-samples.ts.
 sessionGlobals();
 const kept = new Map<string, string>(), START = new Date(2027, 0, 14, 14, 20).getTime(), at = { now: START };
@@ -143,22 +143,30 @@ test("the door says how much is paused, waiting and with a condition alike; none
 	assert.equal(closedOnly.door().textContent, m.pu_door(), "a tab that closed by itself is not paused");
 });
 
-test("資訊 stands under the ⋯ beside the door, and presses what the conversation's button did", async (t) => {
+test("the door has room for two digits in the foot; a phone's bar says them all", async (t) => {
+	const many = (n: number): Away => ({ needs: [], rows: Array.from({ length: n }, (_, i) => ({ ...pauseSamples(at.now).link, session: `s${i}` })), closed: [], room: 0 });
+	for (const [n, said] of [[99, "99"], [120, "99+"]] as const) assert.equal((await world(t, { away: many(n) })).door().textContent, `${m.pu_door()} ${said}`);
+	const phone = await world(t, { away: many(120), width: "phone" });
+	assert.ok(phone.part('.ade-bar [data-act="paused"]').textContent.endsWith(`${m.pu_door()} 120`));
+});
+
+test("資訊 stands under the ⋯ at the top right, alone there, and presses what the conversation's button did", async (t) => {
 	const w = await world(t), more = w.part(".pz-more"), pop = w.part(".pz-doors").querySelector("[popover]")!;
 	assert.equal(more.getAttribute("popovertarget"), pop.id);
+	assert.equal(w.part(".pz-doors").querySelector(".pz-door"), null, "the door is in the list's foot");
 	assert.deepEqual(pop.querySelectorAll("button").map((b) => b.textContent), [m.ade_info()], "資訊 alone: a running main cannot be paused yet");
 	pop.querySelector("button")!.click();
 	assert.equal(w.informed(), 1);
 });
 
-test("the door stands on every ADE page: with no agent, over the toolbox, and not on the settings page", async (t) => {
+test("the door stands in the foot of the list, wherever the list stands: also with no agent, not under the toolbox nor on the settings page", async (t) => {
 	const w = await world(t);
 	w.ade.draw(true, { ...w.net, bases: [] }, { view: "map" }, { view: "map" });
 	assert.equal(hiddenIn(w.door()), false, "no agent open");
 	assert.equal(w.part(".ade-start").hidden, false);
 	await w.snap();
 	await w.ade.openTools();
-	assert.equal(hiddenIn(w.door()), false, "the toolbox");
+	assert.equal(hiddenIn(w.door()), true, "the toolbox takes the list's place");
 	w.draw(false);
 	assert.equal(hiddenIn(w.door()), true);
 });
