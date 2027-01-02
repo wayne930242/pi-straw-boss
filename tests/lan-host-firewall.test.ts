@@ -31,7 +31,7 @@ async function host(firewall?: LanSeams["firewall"]) {
 	const seams: LanSeams = { interfaces: () => ({ en0: [v4(ADDRESS, 24)] }), bindAddress: () => "127.0.0.1", remoteOf: () => PEER, probe: async () => ADDRESS, localName: () => ({ name: NAME }), exclude: () => {}, bindWaitMs: 0, intervalMs: 600_000, ...(firewall ? { firewall } : {}) };
 	const h = await startHosted(world, { gui: { lan: seams } as never });
 	hosted.push(h);
-	return { h, port };
+	return { h };
 }
 const lanOf = async (h: Hosted) => ((await h.ask("status")).gui as { lan: Record<string, any> }).lan;
 async function on(h: Hosted) {
@@ -45,14 +45,14 @@ const read = (notes: string[]): FirewallRead => ({ notes, summary: `${notes.leng
 test("the read starts with the listeners, is told the port and the served addresses with their interfaces, and its notes join the Wi-Fi access notes when it is done", async () => {
 	const calls: FirewallInput[] = [];
 	let release!: (r: FirewallRead) => void;
-	const { h, port } = await host((input) => (calls.push(input), new Promise((resolve) => (release = resolve))));
+	const { h } = await host((input) => (calls.push(input), new Promise((resolve) => (release = resolve))));
 	await on(h);
 	// The switch has answered while the read is still running: it never holds the switch.
 	assert.equal((await lanOf(h)).on, true);
 	assert.equal((await lanOf(h)).note, undefined);
 	await until(async () => calls.length === 1, "the read");
+	// The port that serves, not the one that was free: another program may have taken that one meanwhile, and the boss's command then moves.
 	assert.deepEqual(calls[0], { port: (await lanOf(h)).port, served: [{ address: ADDRESS, iface: "en0" }] });
-	assert.equal(calls[0]!.port, port);
 	release(read(["macOS firewall blocks node: allow it in System Settings, Network, Firewall, Options."]));
 	await until(async () => /macOS firewall blocks node/.test(String((await lanOf(h)).note)), "the note");
 	assert.equal(calls.length, 1, "one read per start of the listeners");

@@ -293,7 +293,7 @@ export function routeCore(base: Base, core: CoreClient, options: Options = {}) {
 			const reply = JSON.parse(await base.run(args, ms));
 			return out(await merge(reply.result, ws, ms));
 		}
-		if (group === "tab" && cmd === "create" && pairs(args, "--env").STRAW_BOSS_ROLE === "main") {
+		if (group === "tab" && cmd === "create" && /^(main|ship-\w+)$/.test(pairs(args, "--env").STRAW_BOSS_ROLE ?? "")) { // a tab of the ship list opens where a new main does (src/ship/tabs.ts)
 			const cwd = flag(args, "--cwd"), choose = options.newMains;
 			if (flag(args, "--sb-resume-id") || (typeof choose === "function" ? cwd && choose(cwd) : choose)) return out(reserve(args, ws!));
 		}

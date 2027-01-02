@@ -19,7 +19,7 @@ export const RETRY_MS = 15_000;
 /** One message's id, from what it is: a server that restarted before it knew what became of a send makes the same one again. */
 export const messageId = (...parts: (string | number)[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
 
-export const tellOnce = (client: () => IntercomLike | undefined, serverId: string, sleep?: (ms: number) => Promise<void>) => async (to: string, body: string, messageId: string): Promise<Took> => {
+export const tellOnce = (client: () => IntercomLike | undefined, serverId: string, sleep?: (ms: number) => Promise<void>) => async (to: string, body: string, messageId: string, /** It is read at the receiver's next turn, and starts none. */ quiet = false): Promise<Took> => {
 	const c = client();
 	if (!c?.isConnected()) return "offline";
 	const target = await c.listSessions().then((all) => all.find((s) => s.id === to) ?? null, () => undefined);
@@ -27,7 +27,7 @@ export const tellOnce = (client: () => IntercomLike | undefined, serverId: strin
 	if (!target) return "failed";
 	const text = stamp({ from: { name: "straw boss", id: serverId, role: "session" }, kind: "auto_notice", scope: "session", to: [{ name: to, id: to, role: "session" }], reply: false }, body);
 	try {
-		const done = await confirmSend(c, target, messageId, () => c.send(to, { text, messageId }), sleep);
+		const done = await confirmSend(c, target, messageId, () => c.send(to, { text, messageId, ...(quiet ? { noWake: true } : {}) }), sleep);
 		return done.status === "sent" ? "delivered" : done.code === DELIVERY_UNKNOWN || done.code === "unconfirmed" || done.kept ? "unknown" : "failed";
 	} catch {
 		return "unknown"; // the client's send threw once it had the message

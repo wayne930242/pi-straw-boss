@@ -28,6 +28,7 @@ import { machinesFromUrl } from "./demo-machines.ts";
 import { pausedFromUrl } from "./demo-paused.ts";
 import { needFromUrl } from "./demo-need.ts";
 import { rulesFromUrl } from "./demo-rules.ts";
+import { shipFromUrl } from "./demo-ship.ts";
 import { installAutoDemo } from "./demo-auto.ts";
 import { RUN_STATES, runsFromUrl, runsHeadless } from "./demo-runs.ts";
 import { listCommands } from "../src/commands.ts";
@@ -176,6 +177,7 @@ export function createFixture({ resume, tick = 2500 }: { resume(): void; tick?: 
 	linesFromUrl(net, Date.now(), (change) => ((net = structuredClone(net)), change(net), current?.send("message", net))); // `?lines=<state>` (demo-lines.ts)
 	adeFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?ade`: an error, a full session, one that goes on in another (demo-ade.ts)
 	rulesFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?rules=<state>`: his rules and preferences, in ADE (demo-rules.ts)
+	shipFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?ship=<state>`: the ship list, in ADE and on the Dashboard (demo-ship.ts)
 	machinesFromUrl(net); // `?machines=<state>`: the unattended machines, in ADE (demo-machines.ts)
 	pausedFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net)), () => control.drop()); // `?paused=<state>`: paused work and its pane, in ADE (demo-paused.ts)
 	needFromUrl(net, (edit) => ((net = structuredClone(net)), edit(net), current?.send("message", net))); // `?need=<state>`: the questions kept until the morning, in ADE (demo-need.ts)

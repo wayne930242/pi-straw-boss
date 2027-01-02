@@ -1,6 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 import { execFileSyncExe } from "../exe.mjs";
-import { type Signal, sendSignal } from "./kill.ts";
+import { reap, type Signal, sendSignal } from "./kill.ts";
+import { forgetOwned, noteOwned } from "./killguard.ts";
+import { type Began, sameBegan } from "./proc.ts";
+import { readTable, refOf } from "./table.ts";
 
 // Ending a child this process started and still holds, with its group: SIGTERM, then SIGKILL once the grace passes while any of the group is left. The child's pid cannot belong to another process yet
 // (it is not reaped while this process holds it, and its group lives while a member does), so no start-time check is needed. Shared by `heavy run`, `turn run` and the job runners (jobs/proc.ts).
@@ -29,4 +32,14 @@ export function groupRuns(pgid: number, table: () => string = psGroups): boolean
 	} catch {
 		return true;
 	}
+}
+/** Ends what a program that is gone left running in the group it led: SIGTERM, then SIGKILL. The group keeps its number while one of them lives, so a leader that runs makes it somebody else's, and nothing is signalled, unless it is the very process `led` tells of: then whoever should have ended it is gone, and it ends too. */
+export async function endLeft(pgid: number, graceMs: number, led: Began = {}): Promise<void> {
+	if (!groupRuns(pgid)) return;
+	const left = (await readTable(undefined, { all: true }) ?? []).filter((p) => p.pgid === pgid && !p.zombie);
+	const leader = left.find((p) => p.pid === pgid);
+	if (!left.length || (leader && sameBegan(led, leader) !== true)) return;
+	for (const p of left) noteOwned(p.pid);
+	await reap(left.map(refOf), { graceMs });
+	for (const p of left) forgetOwned(p.pid);
 }

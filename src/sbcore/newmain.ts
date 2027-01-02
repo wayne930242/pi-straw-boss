@@ -4,8 +4,8 @@ import { inCore } from "./ids.ts";
 
 /** Only a new main can change hosts, and only before the first open goes out.
  * Keep the current pane here so cleanup, trust and delivery follow the fallback. */
-export async function newMainTab(run: HerdrRun, workspace: string, cwd: string, label: string | undefined, stateDir?: string, role = "main") {
-	const create = (host: HerdrRun) => createTab(host, workspace, cwd, [`STRAW_BOSS_ROLE=${role}`], label);
+export async function newMainTab(run: HerdrRun, workspace: string, cwd: string, label: string | undefined, stateDir?: string, role = "main", env: string[] = []) {
+	const create = (host: HerdrRun) => createTab(host, workspace, cwd, [`STRAW_BOSS_ROLE=${role}`, ...env], label);
 	const tab = {
 		...await create(run), notice: "",
 		async discard(error: unknown, sleep: Sleep, terminal: { closePane(id: string): Promise<unknown> }) {

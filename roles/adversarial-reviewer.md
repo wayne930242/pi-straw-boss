@@ -149,6 +149,11 @@ runtime reuse, exact scope, drift check, and coverage status. End the report
 with the line `Blocking: P0=<n> P1=<m>`, counting P0 and P1 findings that are
 not `rejected`; tooling parses it.
 
+When your task asks for a `ship` verdict, or the change goes out with `ship`:
+after the final drift check, call `ship` once from the reviewed checkout with
+`do: "verdict"`, the pinned head as `head`, `ok` true only for a complete
+review with no P0 or P1 left, and the `findings`. Your children report none.
+
 In the same assistant turn, emit the final report text and call
 `subagent_done`; the text must accompany the tool call so it is the delivered
 summary. Never call it while an expected child name lacks a terminal envelope.

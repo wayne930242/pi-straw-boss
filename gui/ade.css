@@ -160,8 +160,8 @@ html[data-mode="ade"] .pz-doors > button { min-width: 76px; color: var(--text); 
 html[data-mode="ade"] .pz-doors > .pz-more { min-width: 32px; padding: 0; }
 html[data-mode="ade"] .pz-doors > .ade-pop { inset: 44px 12px auto auto; margin: 0; }
 html[data-mode="ade"] .shell[data-tools] > .pz-doors { z-index: 5; }
-html[data-mode="ade"] :is(.shell[data-tools], .shell[data-ade-over], .shell:has(> .mx-page, > .ru-page), body:has(#dossier[hidden])) .pz-info { display: none; }
-@media (min-width: 641px) { html[data-mode="ade"] :is(.comms-head, .ade-plain > header, .mx-page > header, .ru-page > header, .tb-head) { padding-right: 148px; } }
+html[data-mode="ade"] :is(.shell[data-tools], .shell[data-ade-over], .shell:has(> .mx-page, > .ru-page, > .sh-page), body:has(#dossier[hidden])) .pz-info { display: none; }
+@media (min-width: 641px) { html[data-mode="ade"] :is(.comms-head, .ade-plain > header, .mx-page > header, .ru-page > header, .sh-page > header, .tb-head) { padding-right: 148px; } }
 /* The one motion: the ring of 工作中 beside the open agent's name breathes (style.css `blink`), over a theme that stills all else; not in Geek, not on a page calmed for idleness, not with reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
 	html[data-mode="ade"]:not([data-view="geek"], [data-calm]) .comms-head .ade-is[data-state="busy"] .ade-ring { animation: blink 3.2s ease-in-out infinite !important; }

@@ -77,7 +77,7 @@ test("hostFor routes calls, snapshots, CLI lists and events, reserving only new 
 	try { await ready.promise; } finally { stop(); }
 	const create = (role: string) => cli.run(["tab", "create", "--workspace", "wA", "--cwd", f.cwd, "--env", `STRAW_BOSS_ROLE=${role}`]);
 	for (const role of ["tower", "train", "member"]) assert.doesNotMatch(await create(role), /core:/);
-	assert.match(await create("main"), /core:/);
+	for (const role of ["main", "ship-reviewer", "ship-joiner"]) assert.match(await create(role), /core:/, role);
 	writeFileSync(join(f.cwd, "config.json"), JSON.stringify({ core: { home: f.cwd } }));
-	assert.doesNotMatch(await create("main"), /core:/);
+	for (const role of ["main", "ship-reviewer"]) assert.doesNotMatch(await create(role), /core:/, role);
 });
