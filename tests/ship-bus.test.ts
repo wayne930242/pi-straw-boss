@@ -374,8 +374,8 @@ test("a need by commit that nobody brings is refused, and nothing is registered;
 	await open();
 	await w.call({ do: "hold", role: "boss" });
 	const dir = await api(), b = w.branch(B[0], B[1]), needs = [`web@${b.head.slice(0, 9)}`];
-	assert.equal(said(await w.call({ cwd: dir, needs })), `No entry of web brings ${b.head.slice(0, 7)}, and its base does not hold it. Ship that first, then name it.`);
-	assert.match(said(await w.call({ cwd: dir, needs, lang: "zh" })), /web 的清單上沒有帶著 [0-9a-f]{7} 的.*先把它交出去，再寫進 needs。/);
+	assert.equal(said(await w.call({ cwd: dir, needs })), `No entry of web brings ${b.head.slice(0, 7)}, and its base does not hold it. Ship that first, then name it. If it is a tag, name it once it is there.`);
+	assert.match(said(await w.call({ cwd: dir, needs, lang: "zh" })), /web 的清單上沒有帶著 [0-9a-f]{7} 的.*先把它交出去，再寫進 needs。如果是 tag，等它出現再寫。/);
 	assert.equal(there(), "");
 	commit(b.dir, { "b.txt": "three\n" });
 	assert.ok((await w.call({ cwd: b.dir })).ok);
@@ -456,6 +456,24 @@ test("a need on a commit that was squashed by hand is met by its entry, also whi
 	await w.call({ do: "hold", role: "boss" });
 	assert.ok((await w.call({ cwd: b.dir })).ok);
 	assert.doesNotMatch(said(await w.call({ cwd: c.dir, session: "main-2", needs: [`@${a.head.slice(0, 9)}`] })), /waits for #/);
+});
+
+test("somebody else's entry on a branch of the same name is no older head of it: a need on its commit is that entry", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	const a = w.branch(...A);
+	assert.ok((await w.call({ cwd: a.dir, session: "main-2" })).ok);
+	git(a.dir, "reset", "-q", "--hard", "origin/main");
+	commit(a.dir, { "c.txt": "1\n" });
+	assert.match(said(await w.call({ cwd: a.dir, needs: [`@${a.head.slice(0, 9)}`] })), /^#2 [^]*it waits for #1/);
+});
+
+test("a tag that reads like a commit is refused until it is there, and the answer says so", async () => {
+	await open();
+	const { dir } = w.branch(...A), needs = ["web@20270105"];
+	assert.match(said(await w.call({ cwd: dir, needs })), /^No entry of web brings 2027010.* If it is a tag, name it once it is there\.$/);
+	git(w.origin, "tag", "20270105", "main");
+	assert.ok((await w.call({ cwd: dir, needs })).ok);
 });
 
 test("a commit that the head brings itself is left out of what it needs", async () => {

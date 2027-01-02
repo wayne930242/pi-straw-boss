@@ -50,7 +50,7 @@ An app is a repository. A repository with several apps has one lane, since one p
 |---|---|---|
 | D1 | A join is a program of the sb server. A model reads the joined head, but for [one case](#the-read); a joiner starts only for a conflict or a red gate, a deployer only for a failed deploy. | No model while commands succeed. Every fact is sb's own. |
 | D2 | sb starts reader, joiner and deployer as short tabs, not through the `subagent` tool. | That tool lives in a pi process; the server cannot load it (`src/hostpick.ts`). |
-| D3 | `ready` needs no push. sb pins the commit in its own repository. | No network in the call. |
+| D3 | `ready` needs no push. sb pins the commit in its own repository. | No network in the call, but for a commit in `needs`: that asks the remote what its base holds. |
 | D4 | `gate` may be a list. sb runs all but the last step on each entry alone, before it can join. | The repository's guards run before the join, with no new setting and no agent's word. |
 | D5 | An entry sb rates strict is refused until another session has reviewed it and said so with `ship`. A small repair after that needs no second review. | The tier predicts reds, so it belongs before the join. |
 | D6 | `live` comes from git: the version's commit is an ancestor of the commit the target reports. | It covers skipped versions, deploys by others and stable cuts. |
@@ -287,7 +287,7 @@ Refusals. Each names one thing to do:
 | strict, no review | `Strict: it changes migrations/0042.sql. It needs a review of 3f2a91c by another session. Start a reviewer on it, then call ship again.` |
 | several checkouts fit | `Two branches fit: fix/a, fix/b. Call ship with branch.` |
 | circle in `needs` | `#12 needs web, and web #4 needs this. Let one side accept both forms, ship it first, and drop its needs.` |
-| a commit in `needs` that nobody brings | `No entry of web brings 3f2a91c, and its base does not hold it. Ship that first, then name it.` |
+| a commit in `needs` that nobody brings | `No entry of web brings 3f2a91c, and its base does not hold it. Ship that first, then name it. If it is a tag, name it once it is there.` A tag of hex digits alone reads like a commit |
 | `alone: false` without `undo` | `The diff drops column x. Say in undo how that comes back, or leave alone as it is.` |
 | the project uses trains | `This project is on merge trains. Send the slip as before.` From slice 8 on, when that works: `The boss changes it with /boss ship on.` |
 | no server | `The sb server does not answer. Call ship again in a minute: the same head is registered once.` A late answer proves nothing, so sb does not say that nothing was registered |

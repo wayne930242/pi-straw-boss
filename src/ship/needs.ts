@@ -22,7 +22,7 @@ export function entryOf(need: string, of: StateOf): { repo: string; s: State; e:
 /** As it is shown: `#3`, `api #4`, `web@1.4.0`. */
 export function needName(need: string, own: string, of: StateOf): string {
 	const { repo, rev } = split(need), at = entryOf(need, of), name = nameOf(repo, of(repo));
-	return rev !== undefined && !at ? `${name}@${/^[0-9a-f]{40}$/.test(rev) ? rev.slice(0, 7) : rev}` : `${repo === own ? "" : `${name} `}#${at?.e.place ?? "?"}`;
+	return rev !== undefined && !at ? `${name}@${rev}` : `${repo === own ? "" : `${name} `}#${at?.e.place ?? "?"}`;
 }
 /** Those that are not met yet. In the same repository an entry is once it is merged, in another once its version was tested as it stands on the base. One that is no longer kept ended long ago: its version says whether it was merged. */
 export const unmet = (needs: readonly string[] | undefined, own: string, of: StateOf, found: Found): string[] => (needs ?? []).filter((need) => {

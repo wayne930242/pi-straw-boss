@@ -31,7 +31,7 @@ Everything that is ready leaves together.
 Two things change that:
 
 - `alone` is for a change that nothing can undo, such as a dropped column. It is merged by itself, and sb proposes it when it sees one.
-- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A commit counts as the entry whose branch has it, also when the branch has grown since. If neither an entry nor the base has it, the call is refused: ship that branch first. A tag may still come later. A circle is refused. `needs: []` takes it back.
+- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A commit counts as the entry whose branch has it, also when the branch has grown since. If neither an entry nor the base has it, the call is refused: ship that branch first. A tag may still come later, but one of 7 or more digits alone reads like a commit and has to be there first. A circle is refused. `needs: []` takes it back.
 
 ## What sb does
 
