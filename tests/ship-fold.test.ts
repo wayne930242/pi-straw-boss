@@ -109,6 +109,14 @@ test("a version that passes clears who was blamed beneath it, and what was tried
 	for (let cut = 0; cut <= all.length; cut++) assert.deepEqual(foldAll(lines(...all), JSON.parse(JSON.stringify(foldAll(lines(...all).slice(0, cut)))) as State), s, `cut at ${cut}`);
 });
 
+test("a stop for a fault on the base that somebody was told of is not told again in the same words, until a version passes or somebody says go", () => {
+	const fault = (text: string): Body => ({ ev: "hold", on: "lane", why: { is: "another-tree", text } }), heard: Body = { ev: "told", of: 2, session: "lead-1", name: "lead", as: "lead" }, moved: Body = { ev: "go", on: "lane" }, go: Body & { by: string } = { ...moved, by: "session:lead-1" };
+	const owes = (...bodies: (Body & { by?: string })[]) => state(on, fault("odd"), ...bodies).owed.filter((o) => o.is === "hold").length;
+	assert.deepEqual([owes(heard, moved, fault("odd")), owes(moved, fault("odd")), owes(heard, moved, fault("worse")), owes(heard, go, fault("odd"))], [0, 1, 1, 1]);
+	assert.equal(owes(heard, ready("ea", "fix/a", HEAD("a")), join("j1", ["ea"]), merged("j1", ["ea"]), fault("odd")), 1, "it passed in between");
+	assert.equal(state(on, fault("odd"), heard, moved, fault("odd")).told[5]?.session, "lead-1", "who knows is still named");
+});
+
 test("the newest verdict on a commit decides, and one with a P1 is not good", () => {
 	const v = (ok: boolean, level?: "P1" | "P2"): Body => ({ ev: "verdict", head: HEAD("a"), ok, findings: level ? [{ level, text: "x" }] : [] });
 	assert.ok(goodVerdict(state(v(false), v(true, "P2")), HEAD("a")));

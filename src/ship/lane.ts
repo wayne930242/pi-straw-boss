@@ -4,13 +4,14 @@ import { join } from "node:path";
 import type { Why } from "../contracts/ship.ts";
 import { serial } from "../jobs/serial.ts";
 import type { Body, RunKind, Settings } from "./events.ts";
-import { aboard, broken, type Entry, type Hold, type Join, landing, lastOf, mayTry, mergeRuns, openRuns, repairs, type Round, type Run, secondRun, type State, stepRuns, type Version, waiting } from "./fold.ts";
+import { aboard, broken, type Entry, type Hold, type Join, landing, lastOf, mayTry, mergeRuns, openRuns, type Round, type Run, secondRun, type State, stepRuns, type Version, waiting } from "./fold.ts";
 import { changedIn, checkoutAt, checkoutOfBranch, commitMerge, contains, defaultBase, git, landingOf, mergeTrees, onlyRelease, pins, pushBase, pushCopy, readBase, remoteOf, shaOf, statusOf, treeOf, unpin, baseRef } from "./git.ts";
 import type { Out, Part, Repair } from "./parts.ts";
 import { commandEnv, type Exit, type Runner, wordOf } from "./run.ts";
 import { brokeSettings, settingsAt } from "./settings.ts";
 import { runDir, type Store } from "./store.ts";
 import { joinerThere } from "./tabs.ts";
+import { type Lang, sayIn } from "./words.ts";
 
 // The lane of one repository (docs/specs/2027-01-01-ship-registry.md, "The lane"): it joins what waits, has it tested, moves the base and reads it back. One pass at a time, and each step is worked out from the events and from
 // what git and the processes say now, never from what this server remembers; so a new server goes on where the old one was killed. What is on the base has passed: `land` alone moves it, and only a round whose gate and read are green.
@@ -22,7 +23,7 @@ export interface LaneDeps {
 	id: string; name: string; store: Store; runner: Runner; parts: readonly Part[];
 	/** `~/.herdr/worktrees`. */ worktrees: string;
 	/** sb's own cli.mjs. */ cli: string;
-	env: NodeJS.ProcessEnv; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
+	env: NodeJS.ProcessEnv; lang(): Lang; now(): number; log(event: string, facts: Record<string, string | number | boolean>): void;
 }
 /** A hold that is only told: the lane tries on by itself. */
 export const soft = (h: Hold | undefined): boolean => h?.until !== undefined && h.why.is !== "hold";
@@ -100,7 +101,9 @@ export function createLane(d: LaneDeps) {
 		const before = runs.at(-2);
 		return before?.end?.result === "lost" && before.n > (st().went ?? 0) ? "lost" : "run";
 	};
-	const saysNot = (runs: readonly Run[]) => { const chain = runs.slice(runs.findLastIndex((r) => r.end?.result !== "notnow") + 1); waitOn({ is: "not-now", ...lineOf(chain.at(-1)) }, chain[0]!.end!.at, chain.at(-1)!.run); };
+	/** Since when it says "not now" and nothing else. */
+	const notNow = (runs: readonly Run[]) => runs.slice(runs.findLastIndex((r) => r.end?.result !== "notnow") + 1);
+	const saysNot = (runs: readonly Run[]) => { const chain = notNow(runs); waitOn({ is: "not-now", ...lineOf(chain.at(-1)) }, chain[0]!.end!.at, chain.at(-1)!.run); };
 	const lineOf = (r: Run | undefined) => (r?.end?.line ? { raw: r.end.line } : {});
 
 	// ---- stops
@@ -128,51 +131,59 @@ export function createLane(d: LaneDeps) {
 		if (tip && read && !held) add({ ev: "hold", on: "settings", why: { is: "settings", raw: read.why } });
 		return st().settings;
 	}
-	/** All but the last gate step run on each entry alone, in a worktree of their own, one at a time. */
-	async function guards(gate: readonly string[]) {
-		if (openRuns(st()).some((r) => r.kind === "guard")) return;
+	/** All but the last gate step run on each entry alone, in a worktree of their own, one at a time. One that is red and lies on the base already cannot get off: those are given back, as the base has to be read. */
+	async function guards(gate: readonly string[]): Promise<Entry[]> {
+		const there: Entry[] = [];
+		if (openRuns(st()).some((r) => r.kind === "guard")) return there;
 		const merging = landing(st()); // the base may hold it already: the join ends by what that says, which `advance` reads
 		for (const e of inOrder(st())) for (const step of gate.slice(0, -1)) {
 			const runs = stepRuns(st(), e.id, e.head, step), is = due(runs);
 			if (is === "ok") continue;
-			if (is === "run") return begin("guard", e.id, e.head, step);
-			if (is === "red") add({ ev: "back", entry: e.id, why: { is: "guard", ...lineOf(runs.at(-1)) }, run: runs.at(-1)!.run });
+			if (is === "run") { await begin("guard", e.id, e.head, step); return there; }
+			if (is === "red") if ((await lying(await tipNow())).some((x) => x.id === e.id)) there.push(e); else add({ ev: "back", entry: e.id, why: { is: "guard", ...lineOf(runs.at(-1)) }, run: runs.at(-1)!.run });
 			if (is === "lost" && (!st().holds.lane || soft(st().holds.lane)) && !merging) halt({ is: "lost", raw: step }, runs.at(-1)!.run);
 			break;
 		}
+		return there;
 	}
 	const board = (s: State, gate: readonly string[], fits: (e: Entry) => boolean = () => true): Entry[] => {
 		const on: Entry[] = [];
 		for (const e of inOrder(s)) if (fits(e) && guarded(s, e, gate) && !d.parts.some((p) => p.mayBoard?.(e, on, s))) on.push(e);
 		return on;
 	};
-	/** Who gets on now. While the base has to be repaired: the urgent ones and the repairs of what was blamed, and no set twice on one tip. First all of them, as two repairs may need each other; then the repairs without the urgent ones; then each by itself, so
-	 * that one that is at fault keeps no other out. */
+	/** Who gets on now. While the base has to be repaired: the urgent ones and the repairs of what was blamed, and no set twice on one tip. First all of them, as two repairs may need each other; then each by itself, so that one that is at fault
+	 * keeps no other out. */
 	const next = (s: State, gate: readonly string[], tip?: string): Entry[] => {
 		if (!broken(s.holds.lane)) return board(s, gate);
 		const may = inOrder(s).filter((e) => mayTry(s, e)), name = (ids: readonly string[]) => [...ids].sort().join(), done = new Set(s.tried && s.tried.tip === tip ? s.tried.sets.map((x) => name(x.entries)) : []);
-		const sets = [...[may, may.filter((e) => repairs(s, e))].flatMap((of) => [of, of.filter((e) => !e.alone)]), ...may.map((e) => [e])];
-		return sets.map((of) => board(s, gate, (e) => of.includes(e))).find((on) => on.length && !done.has(name(on.map((e) => e.id)))) ?? [];
+		return [may.filter((e) => !e.alone), ...may.map((e) => [e])].map((of) => board(s, gate, (e) => of.includes(e))).find((on) => on.length && !done.has(name(on.map((e) => e.id)))) ?? [];
 	};
-	/** Nothing is left to try on this tip: who leads hears once which ones tried, and what each still met. */
+	/** Why one that may repair the base does not get on at all; empty while its check still runs. */
+	const barred = (s: State, e: Entry, gate: readonly string[]): string | undefined => {
+		const why = d.parts.map((p) => p.mayBoard?.(e, [], s)).find(Boolean), runs = gate.slice(0, -1).map((step) => stepRuns(s, e.id, e.head, step)).find((x) => lastOf(x) !== "ok"), say = sayIn(d.lang());
+		if (why || !runs) return why;
+		if (due(runs) === "lost") return say("它的檢查中斷了兩次", "its check broke off twice");
+		return now() - (notNow(runs)[0]?.end!.at ?? now()) >= TELL_MS ? say("它的檢查一直說現在不行", "its check keeps saying not now") : "";
+	};
+	/** Nothing is left to try on this tip: who leads hears once which ones tried or cannot, and what each still met. */
 	const stays = (hold: Hold, tip: string, gate: readonly string[]) => {
-		const s = st(), sets = s.tried?.tip === tip ? s.tried.sets.filter((x) => x.since) : [], all = waiting(s);
-		const tried = all.flatMap((e) => { const mine = sets.filter((x) => x.entries.includes(e.id)), met = mine.findLast((x) => x.entries.length === 1) ?? mine.at(-1); return met ? [{ place: e.place, ...(met.line ? { line: met.line } : {}) }] : []; });
-		if (!tried.length || JSON.stringify(hold.why.tried) === JSON.stringify(tried) || all.some((e) => mayTry(s, e) && !guarded(s, e, gate))) return;
+		const s = st(), sets = s.tried?.tip === tip ? s.tried.sets.filter((x) => x.since) : [], all = waiting(s).map((e) => ({ e, bar: mayTry(s, e) ? barred(s, e, gate) : undefined }));
+		const tried = all.flatMap(({ e, bar }) => { const mine = sets.filter((x) => x.entries.includes(e.id)), met = bar ? { line: bar } : mine.findLast((x) => x.entries.length === 1) ?? mine.at(-1); return met ? [{ place: e.place, ...(met.line ? { line: met.line } : {}) }] : []; });
+		if (!tried.length || JSON.stringify(hold.why.tried) === JSON.stringify(tried) || all.some(({ bar }) => bar === "")) return;
 		add({ ev: "hold", on: "lane", why: { ...hold.why, tried }, ...(hold.run ? { run: hold.run } : {}) });
 	};
-	async function start(known: Settings | undefined) {
+	async function start(known: Settings | undefined, there: readonly Entry[]) {
 		const s = st(), hold = s.holds.lane, red = broken(hold), untested = !red && s.versions.at(-1)?.unchecked;
 		if (hold?.why.is === "hold" && hold.until !== undefined && now() >= hold.until) return add({ ev: "go", on: "lane" }); // his time holds on a list that is off, too
 		if (s.on !== "on") return;
 		if ((hold && !soft(hold) && !red) || d.parts.some((p) => p.mayStart?.(s)) || busy()) return;
 		if (red) await baseAgain(hold!);
 		if (st().n !== s.n) return;
-		if (!untested && (known ? !next(s, known.gate).length : !waiting(s).length)) return;
+		if (!untested && !there.length && !(red ? waiting(s).some((e) => mayTry(s, e)) : known ? next(s, known.gate).length : waiting(s).length)) return;
 		const tip = await tipNow(), fresh = await settings(tip);
 		if (!fresh || (st().holds.lane && st().holds.lane !== hold)) return;
 		// After another tree the tip itself is next, without entries: green and read, it is a version of its own.
-		const on = untested ? [] : next(st(), fresh.gate, tip);
+		const on = untested ? [] : there.length ? there : next(st(), fresh.gate, tip);
 		if (red && !on.length) stays(hold!, tip, fresh.gate);
 		if (untested || on.length) add({ ev: "join", join: `j${randomBytes(6).toString("hex")}`, version: `v${st().merged + 1}`, base: tip, entries: on.map((e) => e.id), settings: fresh });
 	}
@@ -216,16 +227,17 @@ export function createLane(d: LaneDeps) {
 	const repair = async (trouble: Parameters<NonNullable<Part["repair"]>>[0]): Promise<Repair> => { if (busy()) return "working"; for (const p of d.parts) if (p.repair) return p.repair(trouble, st()); return "nobody"; };
 	/** Who is at fault gets off. What is on the base already cannot: that stops the lane. All of it is one write, so a server killed after it leaves nobody who waits as if nothing was found. */
 	async function off({ off: outs = [], blame = [], stop: why, run }: Out): Promise<void> {
-		const j = st().join!, tip = await tipNow(), there = new Set(await pins(root(), tip)), came = aboard(st()).some((e) => there.has(e.id)) ? await arrived(j, tip) : []; // somebody put them on the base meanwhile: that is read by itself next, whatever was found here
-		const s = st(), stops = why && (!came.length || blame.length) ? why : undefined, repairsIt = (id: string) => aboard(s).some((e) => e.after?.includes(id));
+		const j = st().join!, tip = await tipNow(), there = new Set((await lying(tip)).map((e) => e.id)), came = aboard(st()).some((e) => there.has(e.id)) ? await arrived(j, tip) : []; // somebody put them on the base meanwhile: that is read by itself next, whatever was found here
+		const s = st(), stops = why && (!came.length || blame.length) ? why : undefined;
 		if (s.join?.id !== j.id) return;
-		const blames = blame.filter((x) => { const was = s.entries[x.entry]; return was?.blamed === undefined || (was.why?.text !== x.why.text && repairsIt(x.entry)); }); // its owner knows, and hears more only of his own repair
+		const blames = blame.filter((x) => { const was = s.entries[x.entry]; return was?.blamed === undefined || was.why?.text !== x.why.text; }); // its owner knows, and hears only what is new
 		add(...blames.map((x) => ({ ev: "blame" as const, ...x })), ...(stops ? stop(stops, run) : []), ...outs.filter((x) => !there.has(x.entry)).map((x) => ({ ev: "back" as const, ...x })), ...(came.length ? came : stops ? [leaves(j, stops)] : []));
 	}
 	const read = async (j: Join, r: Round) => { for (const p of d.parts) if (p.read) return p.read(j, r, st()); return { stop: { is: "no-agent" as const } }; };
-	async function advance(j: Join, known: Settings | undefined): Promise<void> {
+	async function advance(j: Join, known: Settings | undefined, there: readonly Entry[]): Promise<void> {
 		const s = st(), on = aboard(s), r = j.rounds.at(-1);
 		if (r && lastOf(mergeRuns(s, j.id, r.head)) === "open") return; // whatever is said or moves meanwhile: a `merge` that runs is neither ended nor doubled
+		if (there.length && !landing(s)) return add(...await arrived(j, await tipNow()));
 		if (j.entries.length && !on.length) return add({ ev: "left", join: j.id, why: "empty" });
 		// An urgent one takes the lane before the gate is green, never after, and not while he has it paused: nothing would start in its place.
 		if (known && (!s.holds.lane || soft(s.holds.lane)) && !landing(s) && on.length && !on.some((e) => e.urgent) && board(s, known.gate).some((e) => e.urgent)) return add({ ev: "left", join: j.id, why: "urgent" });
@@ -286,17 +298,26 @@ export function createLane(d: LaneDeps) {
 		add(...await arrived(j, after, true));
 	}
 	const openedGate = (j: Join) => Object.values(st().runs).filter((x) => x.of === j.id && x.kind === "gate");
+	/** Who waits or is aboard and lies on a commit already: in its history, or squashed or picked by somebody, so that to merge it changes nothing. */
+	async function lying(at: string): Promise<Entry[]> {
+		const there = new Set(await pins(root(), at)), tree = await treeOf(root(), at), on: Entry[] = [];
+		for (const e of Object.values(st().entries)) if (e.state === "ready") {
+			const both = there.has(e.id) ? undefined : await mergeTrees(root(), at, e.head);
+			if (!both || (!both.conflicts && both.tree === tree)) on.push(e);
+		}
+		return on.sort((a, b) => a.place - b.place);
+	}
 	/** What waits or is aboard and lies on this tip already, put there by sb, by `merge` or by somebody's own hand. The join's own head is its version, with all that came with it; it counts as checked only where it `passed` and the tree is the one that did.
 	 * Else each goes to the checked version that carried it, and the others together are a version that nobody tested. */
 	async function arrived(j: Join, tip: string, passed = false): Promise<Body[]> {
-		const s = st(), r = j.rounds.at(-1), on = async (at: string) => { const there = new Set(await pins(root(), at)); return Object.values(s.entries).filter((e) => e.state === "ready" && there.has(e.id)).sort((a, b) => a.place - b.place); };
+		const s = st(), r = j.rounds.at(-1);
 		const version = (commit: string, tree: string, entries: string[], checked = false): Body => ({ ev: "merged", version: j.version, join: j.id, commit, tree, entries, ...(checked ? {} : { unchecked: true as const }), ...(j.settings.gate.length ? {} : { noTests: true as const }), ...(checked && secondRun(s, j)?.end?.result === "ok" ? { greenAfterRerun: true as const } : {}) });
 		if (r && (passed || r.head !== r.base) && await contains(root(), tip, r.head)) {
 			const commit = r.head === r.base ? r.head : await landingOf(root(), r.base, tip, r.head), tree = await treeOf(root(), commit);
-			return [version(commit, tree, [...new Set([...r.entries, ...(await on(commit)).map((e) => e.id)])], passed && (tree === r.tree || await onlyRelease(root(), r.tree, tree)))];
+			return [version(commit, tree, [...new Set([...r.entries, ...(await lying(commit)).map((e) => e.id)])], passed && (tree === r.tree || await onlyRelease(root(), r.tree, tree)))];
 		}
 		const carried: Body[] = [], hand: string[] = [];
-		for (const e of await on(tip)) {
+		for (const e of await lying(tip)) {
 			let by: Version | undefined;
 			for (const v of s.versions) if (!by && !v.unchecked && await contains(root(), v.commit, e.head)) by = v;
 			if (by) carried.push({ ev: "merged", version: by.version, join: by.join, commit: by.commit, tree: by.tree, entries: [e.id] }); else hand.push(e.id);
@@ -330,10 +351,10 @@ export function createLane(d: LaneDeps) {
 				await settle();
 				if (answeredSince(st().holds.lane)) add({ ev: "go", on: "lane" });
 				const known = await settings();
-				if (known) await guards(known.gate);
+				const there = known ? await guards(known.gate) : [];
 				const j = st().join;
 				if (!j) await tidy().catch(() => undefined); // what the last join left goes before the next one begins; where it cannot, the pass says so at its end
-				await (j ? advance(j, known) : start(known));
+				await (j ? advance(j, known, there) : start(known, there));
 			}
 			failing = undefined;
 			const h = st().holds.lane;

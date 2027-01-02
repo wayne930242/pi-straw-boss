@@ -13,8 +13,8 @@ export const createRead = ({ store }: PartDeps): Part => ({
 		// Every finding of this join counts until its entry is off: a later reader only gets what changed since.
 		const said = state.verdicts.filter((v) => v.run && state.runs[v.run]?.of === join.id).flatMap((v) => v.findings.filter(serious).map((f) => ({ ...f, run: v.run! })));
 		const named = (all: readonly Entry[]): NonNullable<Out["off"]> => all.flatMap((e) => { const mine = said.filter((f) => f.entry === e.id); return mine.length ? [{ entry: e.id, why: { is: "read" as const, text: mine.map((f) => f.text).join("; ") }, run: mine.at(-1)!.run }] : []; });
-		const off = named(entries), blame = named(base?.entries ?? []);
-		if (blame[0]) return { off, blame, stop: { is: "another-tree", text: blame[0].why.text! }, run: blame[0].run! };
+		const off = named(entries), blame = named(base?.entries ?? []), loose = said.filter((f) => !f.entry), run = blame[0]?.run ?? loose[0]?.run; // `loose`: it lies on the base unread, and no entry brought it there
+		if (run) return { off, blame, stop: { is: "another-tree", text: [...blame.map((b) => b.why.text!), ...loose.map((f) => f.text)].join("; ") }, run };
 		if (off.length) return { off };
 		// Somebody's review of a branch compares it with the base, and so passes over what lies unread there already: for the base itself counts sb's own read, or a review made after that commit became the base.
 		const tip = state.versions.at(-1), own = join.entries.length ? undefined : goodVerdict(state, round.head);

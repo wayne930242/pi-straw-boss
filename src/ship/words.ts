@@ -15,7 +15,7 @@ export const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 /** What an agent, a commit or a command wrote, as one line of data. */
 export const line = (text: string, max = 200): string => { const one = text.replace(TURNS, "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
 export const whyLine = (lang: Lang, why: Why): string => `${word(lang, WHY_WORDS[why.is])}${why.text ?? why.raw ? `${lang === "zh" ? "：" : ": "}${line((why.text ?? why.raw)!)}` : ""}${why.tried?.length ? triedLine(sayIn(lang), why.tried) : ""}`;
-const triedLine = (say: Say, tried: NonNullable<Why["tried"]>): string => { const all = tried.map((t) => `#${t.place}${t.line ? say(`（${line(t.line, 80)}）`, ` (${line(t.line, 80)})`) : ""}`); return say(`。試過但還沒修好：${all.join("、")}`, `. Tried since, and it is not repaired: ${all.join(", ")}`); };
+const triedLine = (say: Say, tried: NonNullable<Why["tried"]>): string => { const all = tried.map((t) => `#${t.place}${t.line ? say(`（${line(t.line, 80)}）`, ` (${line(t.line, 80)})`) : ""}`); return say(`。還沒能合併的：${all.join("、")}`, `. Not in yet: ${all.join(", ")}`); };
 export const since = (lang: Lang, ms: number): string => { const min = Math.max(0, Math.round(ms / 60_000)), h = Math.round(min / 60); return min < 60 ? (lang === "zh" ? `${min} 分鐘` : `${min} min`) : h < 48 ? (lang === "zh" ? `${h} 小時` : `${h} h`) : lang === "zh" ? `${Math.round(h / 24)} 天` : `${Math.round(h / 24)} days`; };
 
 /** What the owner of an entry that came back does next. */

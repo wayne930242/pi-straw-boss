@@ -559,6 +559,91 @@ test("nobody read it, and somebody merged sb's own copy by hand: no version that
 	assert.deepEqual([w.state.versions.map((v) => v.unchecked), w.state.holds], [[true, undefined], {}]);
 });
 
+test("a fault on the base that no entry brought stops the lane with its words and blames nobody, and its urgent repair gets in", async () => {
+	await open({ agent: ({ cwd }) => (text(cwd, "pay.txt") === "bad" ? { do: "verdict", ok: false, findings: [{ level: "P1", text: "pay.txt loses money" }] } : OK) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry(...A);
+	w.hand(a.head);
+	w.push({ "pay.txt": "bad\n" });
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([w.refused, w.state.holds.lane?.why, states()], [[], { is: "another-tree", text: "pay.txt loses money" }, "#1 merged v1"]);
+	assert.deepEqual([...new Set(w.told.map((t) => t.to))], ["lead-1"]);
+	await w.entry("fix/pay", { "pay.txt": "good\n" }, { urgent: "repairs main" });
+	await w.settle();
+	assert.deepEqual([places(), w.state.holds], [[[1], [2]], {}]);
+	assert.match(w.tabbed.at(-1)!.brief, /\n- found before: pay\.txt loses money\n/);
+});
+
+test("on a base that was read a fault still needs the entry it came with", async () => {
+	await open({ agent: () => ({ do: "verdict", ok: false, findings: [{ level: "P1", text: "b.txt is wrong" }] }) });
+	assert.ok((await w.call({ cwd: w.branch(...B).dir })).ok);
+	await w.settle();
+	assert.deepEqual([w.refused.every((r) => /^This names no entry: say which one in entry, one of #1$/.test(r)), w.refused.length > 0, w.state.holds], [true, true, {}]);
+});
+
+test("what one reader found on the base each later one gets, so a version that passes has had it looked at", async () => {
+	let n = 0;
+	await open({ agent: ({ brief, cwd }) => (text(cwd, "a.txt") === "bad" && (n++ === 0 || /\n- found before, of #1: a\.txt loses money\n/.test(brief)) ? P1(1, "a.txt loses money") : OK) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry(A[0], { "a.txt": "bad\n" });
+	w.hand(a.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.entry("fix/now", { "n.txt": "1\n" }, { urgent: "login is down", session: "main-2" });
+	await w.settle();
+	assert.deepEqual([places(), states(), w.state.holds.lane?.why.is], [[[1]], "#1 merged v1:read, #2 ready", "another-tree"], w.kinds());
+	await repair(a.dir, { "a.txt": "good\n" });
+	await w.settle();
+	assert.deepEqual([places(), w.state.holds, entry(1).blamed], [[[1], [2, 3]], {}, undefined]);
+	assert.ok((await w.call({ cwd: w.branch(...C).dir })).ok);
+	await w.settle();
+	assert.deepEqual([w.tabbed.length, /found before/.test(w.tabbed.at(-1)!.brief)], [4, false], "it passed with that");
+});
+
+test("merged by hand while its first check runs, and that is red: the base is read, and nobody gets off", async () => {
+	for (const beside of [false, true]) {
+		if (beside) w.close();
+		await open({ ship: { gate: ["check", "test"] }, play: (c) => (c === "test" || (beside && !w.ran.some((r) => r.command === "test")) ? beside && c === "test" ? "held" : { code: 0 } : "held") });
+		if (beside) { await w.entry(...C); await w.settle(); assert.deepEqual(w.running, ["test"]); }
+		const a = w.branch(...A), mine = beside ? 2 : 1;
+		assert.ok((await w.call({ cwd: a.dir })).ok);
+		await w.settle();
+		w.hand(a.head);
+		w.play = GREEN;
+		w.release("check", { code: 1, out: "error\n" });
+		await w.settle();
+		assert.deepEqual(w.state.versions.slice(0, 2).map((v) => [v.places.map((p) => p.place), v.unchecked]), [[[mine], true], [[], undefined]], w.kinds());
+		assert.match(w.tabbed.find((t) => /itself was not tested or read/.test(t.brief))!.brief, new RegExp(`#${mine}`));
+		assert.deepEqual([entry(mine).state, w.told.filter((t) => /came back/.test(t.text)).length, w.state.holds], ["merged", 0, {}]);
+	}
+});
+
+test("squashed by hand it counts as merged by hand: the base is read with what it brought", async () => {
+	const seen: string[] = [];
+	await open({ agent: ({ brief, cwd }) => { const [, from, to] = /git diff (\S+) (\S+)/.exec(brief)!; seen.push(git(cwd, "diff", "--name-only", from!, to!)); return OK; } });
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry(...A);
+	w.push({ "a.txt": "two\n" }, "change fix/a (#12)");
+	await w.entry(...C);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	assert.deepEqual([w.state.versions.map((v) => [v.places.map((p) => p.place), v.unchecked]), seen], [[[[1], true], [[], undefined], [[2], undefined]], ["a.txt"]], w.kinds());
+});
+
+test("before any version was checked, the base is read from where the first entry was registered", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	const a = w.branch(...A), b = w.branch(...B);
+	assert.ok((await w.call({ cwd: a.dir })).ok && (await w.call({ cwd: b.dir, session: "main-2" })).ok);
+	w.hand(b.head);
+	await repair(a.dir, { "a.txt": "three\n" });
+	w.hand(entry(1).head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	const [, from, to] = /git diff (\S+) (\S+)/.exec(w.tabbed[0]!.brief)!;
+	assert.deepEqual([places()[0], git(w.root, "diff", "--name-only", from!, to!).split("\n")], [[1, 2], ["a.txt", "b.txt"]]);
+});
+
 // ---- what may still be tried while the base has to be repaired
 const text = (cwd: string, file: string) => { try { return readFileSync(join(cwd, file), "utf8").trim(); } catch { return ""; } };
 /** Brings the base into a branch, repairs it there and ships it. */
@@ -589,7 +674,7 @@ test("two repairs that need each other get in together; until then the lead and 
 	await repair(a!, { "a.txt": "good\n" });
 	for (let i = 0; i < 5; i++) await w.later(HOUR);
 	assert.equal(stops().length, 2);
-	assert.match(stops()[1]!.text, /a\.txt is bad\. Tried since, and it is not repaired: #3 \(c\.txt is bad\)\n/);
+	assert.match(stops()[1]!.text, /a\.txt is bad; c\.txt is bad\. Not in yet: #3 \(c\.txt is bad\)\n/);
 	assert.equal(w.told.filter((t) => t.to === "main-2").length, 1, "the owner of the other fault knows already");
 	await repair(c!, { "c.txt": "good\n" }, { session: "main-2" });
 	await w.settle();
@@ -605,6 +690,69 @@ test("a bad urgent one keeps the one that repairs the base out of nothing", asyn
 	await together(["fix/u", { u: "bad\n" }, { urgent: "login is down" }], ["fix/base", { base: "good\n" }, { urgent: "repairs main" }]);
 	await w.settle();
 	assert.deepEqual([states(), w.state.holds], ["#1 merged v2, #2 back:red, #3 merged v1", {}]);
+});
+
+test("each push while a fault stands has the base read again, and the lead hears once; after go he hears it again", async () => {
+	const [a] = await twoFaults(), gates = w.ran.length;
+	await w.entry("fix/now", { "n.txt": "1\n" }, { urgent: "login is down" });
+	await w.settle();
+	assert.equal(stops().length, 2, "the fault, and the one that could not get in");
+	for (let i = 0; i < 3; i++) { w.push({ [`z${i}`]: "1\n" }); await w.later(HOUR); }
+	assert.deepEqual([w.ran.length - gates, w.tabbed.length, stops().length, w.told.length], [7, 8, 2, 4], w.kinds());
+	assert.equal(w.ship.views()[0]!.lane.stop!.told!.session, "lead-1", "the list still says who knows");
+	assert.ok((await w.call({ do: "go", role: "lead", session: "lead-1" })).ok);
+	await w.settle();
+	assert.equal(stops().length, 4);
+	await repair(a!, { "a.txt": "good\n", "c.txt": "good\n" });
+	await w.settle();
+	assert.deepEqual(w.state.holds, {});
+});
+
+test("a repair shipped before the reader named the fault gets on as one", async () => {
+	let hold = true;
+	await open({ agent: (tab) => (hold ? "held" : FAULTS(tab)) });
+	await w.call({ do: "hold", role: "boss" });
+	const a = await w.entry(A[0], { "a.txt": "bad\n" });
+	w.hand(a.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	await repair(a.dir, { "a.txt": "good\n" });
+	hold = false;
+	await w.settle();
+	assert.deepEqual([states(), w.state.holds], ["#1 merged v1, #2 merged v2", {}], w.kinds());
+	assert.equal(w.told.filter((t) => /^#.* has to be repaired/.test(t.text)).length, 1, "the fault was named first");
+});
+
+test("a repair that waits for one that may not try is named to the lead, once, with what it waits for", async () => {
+	await open({ agent: ({ cwd }) => (text(cwd, "b.txt") === "bad" ? P1(2, "b.txt is bad") : OK) });
+	await w.call({ do: "hold", role: "boss" });
+	await w.entry(...A);
+	const b = await w.entry(B[0], { "b.txt": "bad\n" }, { needs: ["#1"], session: "main-2" });
+	w.hand(b.head);
+	await w.call({ do: "go", role: "boss" });
+	await w.settle();
+	await repair(b.dir, { "b.txt": "good\n" }, { session: "main-2" });
+	for (let i = 0; i < 10; i++) await w.later(HOUR);
+	assert.deepEqual([states(), stops().length], ["#1 ready, #2 merged v1:read, #3 ready", 2], w.kinds());
+	assert.match(stops()[1]!.text, /b\.txt is bad\. Not in yet: #3 \(it waits for #1\)\n/);
+});
+
+for (const [how, why] of [["lost", "its check broke off twice"], [{ code: 75 }, "its check keeps saying not now"]] as const) test(`the only repair of a red base does not pass its first check, and the lead hears why: ${why}`, async () => {
+	let bad = false;
+	await open({ ship: { gate: ["check", "test"] }, play: (c, cwd) => (c === "check" ? (bad ? how : { code: 0 }) : { code: text(cwd, "base") === "bad" ? 1 : 0, out: "FAIL base\n" }) });
+	w.push({ base: "bad\n" });
+	await w.entry(...A);
+	await w.settle();
+	assert.equal(w.state.holds.lane?.why.is, "base-red");
+	bad = true;
+	await w.entry("fix/base", { base: "good\n" }, { urgent: "repairs main", session: "main-2" });
+	for (let i = 0; i < 10; i++) await w.later(HOUR);
+	assert.deepEqual([states(), stops().length], ["#1 ready, #2 ready", 2], w.kinds());
+	assert.match(stops()[1]!.text, new RegExp(`Not in yet: #2 \\(${why}\\)`));
+	bad = false;
+	assert.ok((await w.call({ do: "go", role: "lead", session: "lead-1" })).ok);
+	for (let i = 0; i < 2; i++) await w.later(HOUR);
+	assert.deepEqual([states(), w.state.holds], ["#1 merged v2, #2 merged v1", {}]);
 });
 
 /** The base was merged by hand, its tests fail, and the fault of #1 on it is not read yet. */
@@ -638,7 +786,7 @@ test("with nothing left to try the lead hears once which ones tried and why each
 	const { dir } = await w.entry("fix/base", { n: "1\n" }, { urgent: "repairs main", session: "main-2" });
 	for (let i = 0; i < 6; i++) await w.later(HOUR);
 	assert.deepEqual([states(), stops().length, w.state.holds.lane!.since], ["#1 ready, #2 ready", 2, since]);
-	assert.match(stops()[1]!.text, /^The ship list of web stopped\. The base's own tests fail: FAIL base\. Tried since, and it is not repaired: #2 \(FAIL base 1\)\n/);
+	assert.match(stops()[1]!.text, /^The ship list of web stopped\. The base's own tests fail: FAIL base\. Not in yet: #2 \(FAIL base 1\)\n/);
 	commit(dir, { base: "good\n" });
 	assert.ok((await w.call({ cwd: dir, urgent: "repairs main", session: "main-2" })).ok);
 	await w.settle();

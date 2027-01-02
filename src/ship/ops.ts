@@ -10,7 +10,7 @@ import { type ShipLog, type ShipNet, type ShipView, STEP_WORDS } from "../contra
 import { entriesOf } from "./brief.ts";
 import { derive, REPAIR_LINES, sinceReview, subjects, ticketsIn } from "./derive.ts";
 import { type Body, type Finding, type Pressed, type Said, type ShipEvent, shipTab, type Word } from "./events.ts";
-import { broken, type Entry, gateGreen, goodVerdict, joining, landing, lastOf, mayTry, mergeRuns, openTabs, pressedOn, serious, type State, waiting } from "./fold.ts";
+import { broken, type Entry, gateGreen, goodVerdict, joining, landing, lastOf, mayTry, mergeRuns, openTabs, pressedOn, serious, type State, unread, waiting } from "./fold.ts";
 import { baseRef, checkoutOfBranch, contains, defaultBase, git, mergeTrees, pin, readBase, remoteOf, shaOf, statusOf } from "./git.ts";
 import { createLane, type Lane } from "./lane.ts";
 import { circle, commitIn, needName, needOn, type StateOf, unmet } from "./needs.ts";
@@ -62,7 +62,7 @@ export function createShip(d: ShipDeps) {
 		const look = () => void made.lane.look(), name = () => store.state.name ?? id.slice(0, -9);
 		const parts = createParts({ ...d.tell, tabs, id, get name() { return name(); }, store, now: d.now, look, other: stateOf, found: seen });
 		const runner = d.runner?.({ dir, id, ended: look }) ?? createRunner({ dir, id, cli: d.cli, ended: look });
-		const made: Home = { id, store, lane: createLane({ id, name: id.slice(0, -9), store, runner, parts, worktrees: d.worktrees, cli: d.cli, env: d.env, now: d.now, log: d.log }) };
+		const made: Home = { id, store, lane: createLane({ id, name: id.slice(0, -9), store, runner, parts, worktrees: d.worktrees, cli: d.cli, env: d.env, lang: d.tell.lang, now: d.now, log: d.log }) };
 		homes.set(id, made);
 		learn(made);
 		return made;
@@ -323,7 +323,7 @@ export function createShip(d: ShipDeps) {
 		const entry = (said: unknown): string => { const want = text(said)?.replace(/^#/, ""); return (among.find((e) => e.id === want || String(e.place) === want) ?? no(`${want ? `#${want} is not in this` : "This names no entry"}: say which one in entry${on.length ? `, one of ${on.map((e) => `#${e.place}`).join(", ")}` : ""}`)).id; };
 		const why = () => text(a.r.why) ?? no(`ship ${verb}: say why, in one line`), end = (word?: Word): Body => ({ ev: "end", run: r.run, result: "ok", ...(word ? { word } : {}) });
 		if (verb === "verdict") {
-			const findings = findingsIn(a).map((f): Finding => (serious(f) || f.entry ? { ...f, entry: entry(f.entry) } : f));
+			const findings = findingsIn(a).map((f): Finding => (f.entry || (serious(f) && !unread(s)) ? { ...f, entry: entry(f.entry) } : f)); // what lies on the base unread may have come past the list
 			if (a.r.ok !== !findings.some(serious)) no("ship verdict: ok is true without a P0 or P1, and false with one");
 			h.store.append(a.by, { ev: "verdict", run: r.run, head: r.head, ok: a.r.ok as boolean, findings }, end());
 		} else h.store.append(a.by, end({ do: verb, ...(verb === "back" || verb === "blame" ? { entry: entry(a.r.entry) } : {}), ...(verb === "gate" || verb === "again" ? {} : { why: why() }), ...(head ? { head } : {}) }));
