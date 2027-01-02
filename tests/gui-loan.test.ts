@@ -328,6 +328,25 @@ for (const how of ["failed", "stopped", "session-gone"] as const)
 		assert.deepEqual(w.calls, [seen(loan)]);
 	});
 
+test("its last turn ended well but one before did not: maybe not tidy, when, and only × says he saw it", async (t) => {
+	say(t, "zh-TW");
+	const { free } = loanSamples(START), loan = { ...free, ended: { ...free.ended, untidy: true as const } }, w = await world(t, { loan });
+	assert.deepEqual([w.said().title, w.said().time, w.line()!.dataset.state], ["電腦空出來了，可能沒收好", "14:49", "early"]);
+	await w.press();
+	await w.pass(HOUR);
+	assert.deepEqual(w.calls, []);
+	await w.click(w.part(".loan-x"));
+	assert.deepEqual(w.calls, [seen(loan)]);
+});
+
+test("the next agent's time is its own start, never the end before it", async (t) => {
+	say(t, "zh-TW");
+	const { next } = loanSamples(START), { since: _, ...unknown } = next.ended.next, w = await world(t, { loan: { ...next, ended: { ...next.ended, next: unknown } } });
+	assert.equal(w.said().time, undefined);
+	await w.snap({ ...next, ended: { ...next.ended, at: START - HOUR, next: { ...unknown, since: START - 5 * MIN } } });
+	assert.equal(w.said().time, "14:45 起");
+});
+
 test("lent, late, or with another agent going on: no × and nothing is ever sent", async (t) => {
 	for (const state of ["lent", "later", "next", "late"] as const) {
 		const w = await world(t, { loan: loanSamples(START)[state] });

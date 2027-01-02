@@ -14,7 +14,7 @@ export function loanSamples(now: number) {
 		/** Free again. */
 		free: { ...base, ...agreed, ended: { at: now - MIN, how: 'given-back' } },
 		/** Another agent goes on with it. */
-		next: { ...base, ...agreed, ended: { at: now - MIN, how: 'turns-done', next: { name: '圖紙辨識測試' } } },
+		next: { ...base, ...agreed, ended: { at: now - MIN, how: 'turns-done', next: { name: '圖紙辨識測試', since: now - MIN } } },
 		/** Ended early, perhaps not tidied up. */
 		early: { ...base, ...agreed, ended: { at: now - 18 * MIN, how: 'stopped', left: 'preview-server' } },
 		/** The agreed time passed with no word. */
