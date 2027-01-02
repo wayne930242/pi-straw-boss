@@ -482,7 +482,7 @@ test("the next borrower asleep as its loan begins is woken with the word of it; 
 	const woken: string[][] = [], w: ReturnType<typeof lent> = lent({ wake: (...x) => (woken.push(x), woken.length > 1) }), a = w.here("A"); w.here("B");
 	await w.yes("A"); await w.yes("B"); w.live.delete("B"); w.asleep.set("B", { at: w.wall.now() }); await turn(w, a, "one"); await w.run(REST + 2 * MIN);
 	assert.deepEqual([w.loan()!.who.name, w.loan()!.ended, w.tells, woken.map(([to]) => to)], ["B", undefined, [], ["B", "B"]], "tried until it opens");
-	assert.match(woken[1]![1]!, /begins now/);
+	assert.match(woken[1]![1]!, /begins now\. Open only after \d\d:\d\d, you no longer have it: ask again/);
 	await w.run(25 * MIN); assert.deepEqual(w.banners, []);
 	await w.run(5 * MIN); assert.deepEqual([w.loan()!.ended?.how, w.banners.length], ["given-back", 1]);
 	const x = lent(), c = x.here("C"), e = x.here("D");
@@ -515,13 +515,13 @@ test("his words lend only as an answer about his Mac that is no refusal, and the
 	const no = async (text: string, more: Partial<Words>, why: RegExp) => { const r = await lend(text, more); assert.equal(r.ok, false, text); assert.match(String(r.error), why); assert.ok(String(r.error).includes(`«${text}»`), String(r.error)); };
 	await no("好", { about: "Shall I push the release branch?" }, /another question.*push the release branch/);
 	await no("好", { about: "I push the release branch now." }, /names his Mac/);
-	for (const text of ["不行，我在用", "別用", "先不要", "等一下", "晚點再說", "No, I need it", "not now", "Don't", "don’t", "wait a bit", "現在不行", "今天可能不行", "Sorry, not now", "好，等我一下", "可以，但不要超過十點", "please don't", "Nope"]) await no(text, { via: "answer", about: "May I use your Mac?", mac: true }, /refus/);
-	for (const text of ["現在很忙", "我還在用", "I need it", "maybe"]) await no(text, { via: "answer", about: "May I use your Mac?", mac: true }, /no clear yes/);
+	for (const text of ["不行，我在用", "別用", "先不要", "等一下", "晚點再說", "No, I need it", "not now", "Don't", "don’t", "wait a bit", "現在不行", "今天可能不行", "Sorry, not now", "好，等我一下", "可以，但不要超過十點", "please don't", "Nope", "還沒好", "我還沒弄好", "可以，但先讓我存檔", "晚一點可以", "如果很快就可以", "yes, but after 5", "sure, once I'm done", "yes if it is quick", "ok after lunch"]) await no(text, { via: "answer", about: "May I use your Mac?", mac: true }, /refus/);
+	for (const text of ["現在很忙", "我還在用", "I need it", "maybe", "剛好在用", "正好要開會", "我在執行測試", "進行中"]) await no(text, { via: "answer", about: "May I use your Mac?", mac: true }, /no clear yes/);
 	await no("不可以", { about: "可以借用電腦嗎？" }, /refus/);
-	for (const about of ["Shall I attach the screenshots to the merge request?", "要把螢幕截圖放進 MR 嗎？", "The MacBook build is green. Shall I push it?"]) await no("好", { about }, /another question/);
+	for (const about of ["Shall I attach the screenshots to the merge request?", "要把螢幕截圖放進 MR 嗎？", "The MacBook build is green. Shall I push it?", "Mac 版要用 arm64 打包嗎？", "這個螢幕要用新的配色嗎？", "Should CI use the Mac runner?", "All green on the Mac. Do you need a changelog?"]) await no("好", { about }, /another question/);
 	await no("好", {}, /names his Mac/);
 	assert.equal(w.loan(), undefined);
-	for (const [text, more] of [["好", { about: "可以借用你的電腦 80 分鐘嗎？" }], ["我出門了，電腦給你用", { about: "All tests are green." }], ["Now is fine", { via: "answer", about: "May I?", mac: true }]] as [string, Partial<Words>][]) assert.equal((await lend(text, more)).ok, true, text);
+	for (const [text, more] of [["好", { about: "可以借用你的電腦 80 分鐘嗎？" }], ["好的", { about: "我要用電腦拍三張圖，可以嗎？" }], ["沒問題，用吧", { about: "可以用一下你的 Mac 嗎？" }], ["ok", { about: "May I use your Mac for 20 minutes?" }], ["我出門了，電腦給你用", { about: "All tests are green." }], ["Now is fine", { via: "answer", about: "May I?", mac: true }]] as [string, Partial<Words>][]) assert.equal((await lend(text, more)).ok, true, text);
 });
 
 test("who uses the screen after the end, with the start of its turn where that is known, and no time without one", async () => {

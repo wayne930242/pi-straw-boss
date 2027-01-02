@@ -69,11 +69,11 @@ const view = ({ from: _f, span: _s, yes: _y, words: _w, pid: _p, started: _st, b
 const plain = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim();
 const bare = (text: string) => plain(text).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 const cut = (text: string) => ((t) => (t.length > 200 ? `${t.slice(0, 199).join("")}…` : t.join("")))(Array.from(plain(text)));
-/** What a question or his own words name, or ask for, when they are about the use of his computer; «screenshots» are not. */
-const MAC = /(?<![a-z])(?:mac(?:book|s)?|screens?)(?![a-z])|computer|laptop|電腦|筆電|螢幕(?!截圖)/iu, USE = /借|用|(?<![a-z])(?:us(?:e|ing)|borrow|lend|take|have|need)(?![a-z])/iu, ASKS = /[?？]|嗎|呢|要不要|是否/u;
+/** What a question or his own words name, or ask for, when they are about lending his computer; «screenshots», a Mac build and a Mac runner are not. */
+const MAC = /(?<![a-z])(?:mac(?:book|s)?|screens?)(?![a-z])|computer|laptop|電腦|筆電|螢幕(?!截圖)/iu, USE = /借|用(?:一下|到)?\s*(?:你|您|這台|電腦|筆電|螢幕|mac)|(?<![a-z])(?:borrow|lend|(?:us(?:e|ing)|take|have|need) (?:your|this))(?![a-z])/iu, ASKS = /[?？]|嗎|呢|要不要|是否/u;
 /** His words lend only with a yes among them and nothing that may be a no, a wait or a condition. What they leave out is asked by a card. */
-const AGREES = /可以|好|行|同意|沒問題|用吧|借你|借給你|給你用|拿去|(?<!\p{L})(?:yes|yep|yeah|ok|okay|sure|fine|go ahead|take it|use it|you (?:can|may))(?!\p{L})/iu;
-const REFUSES = /[不別等]|稍後|晚點|改天|沒辦法|(?<!\p{L})(?:no|not|nope|never|later|wait|cannot|(?:do|does|did|ca|wo|is|would|should|could)n['’]?t)(?!\p{L})/iu;
+const AGREES = /可以|(?<!\p{L})[好行](?=$|[的啊喔哦吧呀，。！、,.!\s])|同意|沒問題|用吧|借你|借給你|給你用|拿去|(?<!\p{L})(?:yes|yep|yeah|ok|okay|sure|fine|go ahead|take it|use it|you (?:can|may))(?!\p{L})/iu;
+const REFUSES = /[不別等先但]|沒(?!問題|關係)|如果|稍後|晚一?點|改天|(?<!\p{L})(?:no|not|nope|never|later|wait|cannot|but|if|once|unless|after|until|(?:do|does|did|ca|wo|is|would|should|could)n['’]?t)(?!\p{L})/iu;
 /** Why words that are all he said there lend nothing: they answered something else, refuse, or say no yes. */
 function whyNot({ via, mac, about, text }: Words): string | undefined {
 	if (via !== "typed" && !mac) return `that was his answer to a card that did not ask for his Mac${about ? `, «${cut(about)}»` : ""}`;
@@ -194,9 +194,11 @@ export function createLoans(d: LoanDeps) {
 	function greet(): void {
 		const l = s.loan;
 		if (!l?.greet || l.ended || l.back !== undefined || !d.tell || greeting || d.now() < greetAt) return;
-		const text = say(`sb: the loan before yours is over, and yours begins now. ${borrowerText(s, l.who.session, d.now())}`);
-		greeting = true;
 		const to = d.head(l.who.session), tell = d.tell;
+		// One that sleeps may open after its half hour, and what it reads first is cut: the limit stands in front.
+		const late = d.asleep(to) ? ` Open only after ${clock(l.from + WAKES_MS, d.now())}, you no longer have it: ask again with call_tower boss.mac.` : "";
+		const text = say(`sb: the loan before yours is over, and yours begins now.${late} ${borrowerText(s, l.who.session, d.now())}`);
+		greeting = true;
 		void (async () => (d.asleep(to) ? d.wake?.(to, text) === true : await tell(to, text, `loan-begins-${l.id}`)))().catch(() => false).then((ok) => serial(async () => {
 			if (!ok) greetAt = d.now() + GREET_MS;
 			else if (s.loan?.id === l.id) { const { greet: _g, ...told } = s.loan; save({ ...s, loan: told }); }
