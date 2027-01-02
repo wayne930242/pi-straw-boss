@@ -57,8 +57,10 @@ export function measureBudgets(dir) {
 	const ship = [...chunks, ...css].filter(name => /^ship(lines)?-/.test(name));
 	// And the pane of paused work (gui/paused.ts), which loads when its door is first pressed.
 	const paused = [...chunks, ...css].filter(name => /^paused-/.test(name));
-	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules, need, machines, ship, paused].some(own => own.includes(name)));
-	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules], ['need', need], ['machines', machines], ['ship', ship], ['paused', paused]]) {
+	// And the line of the lent Mac (gui/loan.ts), which loads with the first `net.loan`.
+	const loan = [...chunks, ...css].filter(name => /^loan-/.test(name));
+	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules, need, machines, ship, paused, loan].some(own => own.includes(name)));
+	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules], ['need', need], ['machines', machines], ['ship', ship], ['paused', paused], ['loan', loan]]) {
 		assert.ok(!(name in rows), `theme name collides with page budget: ${name}`);
 		rows[name] = sizes(Array.from(files, file => join(assets, file)));
 	}

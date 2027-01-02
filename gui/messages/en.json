@@ -2976,5 +2976,18 @@
 	"pu_no_awake": "It is open already. Write to it in its conversation.",
 	"pu_no_busy": "sb is working on it. Press again in a minute.",
 	"pu_no_closed": "It wrapped up by itself, so there is nothing to pause.",
-	"pu_no_open": "Only work that you paused can be kept."
+	"pu_no_open": "Only work that you paused can be kept.",
+	"loan_lent": "Mac lent to {name}",
+	"loan_until": "until ~{time}",
+	"loan_since": "since {time}",
+	"loan_later": "now ~{time}",
+	"loan_free": "Mac free since {time}",
+	"loan_done": "· {name} is done",
+	"loan_next": "Mac now used by {name}",
+	"loan_early": "Mac free, maybe not tidy",
+	"loan_left": "{left} still running",
+	"loan_late": "Mac still lent to {name}",
+	"loan_due": "due {time}",
+	"loan_got": "Got it",
+	"loan_join": ", "
 }

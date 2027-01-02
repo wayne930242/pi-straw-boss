@@ -327,6 +327,6 @@ test("after a reload of the server, a tower that joins the net after the panel o
 
 test("the page hands every snapshot to the panel, and tells it when the stream was down", () => {
 	const main = readFileSync(new URL("../gui/main.ts", import.meta.url), "utf8");
-	assert.ok(/onNet: \(net\) => \([^\n]*core\.snapshot\(net\), withBack\(\(b\) => b\.net\(net\)\)\)/.test(main), "each snapshot, the first one included");
+	assert.ok(/onNet: \(net\) => \([^\n]*core\.snapshot\(net\), (?:showLoan\(\), )?withBack\(\(b\) => b\.net\(net\)\)\)/.test(main), "each snapshot, the first one included");
 	assert.ok(/onStatus: \(next\) => \(\(next\.state !== "live" \|\| next\.problem\) && back && withBack\(\(b\) => b\.missed\(\)\), report\(next\)\)/.test(main), "a stream that was down, or that carried no readable net");
 });

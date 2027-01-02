@@ -26,6 +26,7 @@ import { mountConnect } from "./connect.ts";
 import { MODAL, mountHotkeys } from "./hotkeys.ts";
 import { mountLinkBar } from "./linkbar.ts";
 import { mountLinkHome } from "./linkhome.ts";
+import { loanDoor } from "./loandoor.ts";
 import { mountMenus } from "./menu.ts";
 import { mapFrame } from "./mapframe.ts";
 import { mountNotify } from "./notify.ts";
@@ -90,6 +91,9 @@ function loadFocus() {
 	});
 }
 
+// His computer lent to an agent (`net.loan`): the line is a chunk of its own (loan.ts, loan.css), loaded with the first snapshot that has one, and drawn again with whatever moves its place.
+const showLoan = loanDoor(async () => (await Promise.all([import("./loan.ts"), import("./loan.css")]))[0].mountLoan, { net: () => core.latest, talk: () => void (inAde() && ade?.talk()), open: (route) => (mode.now() === "zen" ? core.leaveZen({ route }) : router.go(route)) });
+
 // ADE's own page, the list and what stands around the session view (ade.ts, ade.css), is a chunk of its own, fetched the first time the page is in ADE.
 const inAde = () => mode.now() === "ade";
 /** 上線清單 (ship.ts), a chunk of its own: ADE opens it beside its list, and the Dashboard from a chip, over the page. */
@@ -109,6 +113,7 @@ function showAde() {
 			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
 		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, away: (session) => focus?.away(session), terminal: (key) => focus?.terminal(key), go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: true, end }), info: { open: () => facts.contains("full"), show: () => focus?.details(true), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
 		showAde();
+		showLoan();
 		if (inAde()) focus?.refreshDetails();
 	});
 }
@@ -159,7 +164,7 @@ const withZen = (call: (z: Zen) => void) => {
 			menu: { language: { get: getLocale, names: localeNames, set: setLocale }, sound: { effects: { ...notify.sound.effects, try: host.menuSound.try, all: host.menuSound.all }, background: notify.sound.background } }, // the corner menu's rows act through the settings page's own switches
 			music: host.music, newest: core.newest, unsent: begun, updating: (text) => ((newBuild = text), banner(linkNow)),
 			leave: core.leaveZen, terminals, watch: core.watchLog, companions: host.companions, activity: host.activity, trains: host.trains, settings: core.openSettings, start: fixture?.start,
-		}), zen.runs(runDialogs), zen);
+		}), zen.runs(runDialogs), showLoan(), zen);
 	});
 	void zenLoading.then(call);
 };
@@ -242,6 +247,7 @@ function navigate(next: Route, before: Route) {
 	} else if (before.view === "settings") settings.hide();
 	panels?.turn();
 	showAde();
+	showLoan();
 }
 
 const leaveSettings = () => (depthOf(window.history.state) > 0 ? router.back() : router.go({ view: "map" })); // `history` is the module's own reader of a session's log
@@ -260,6 +266,7 @@ let faceShown: Face | undefined;
 function showFace() {
 	const face = view.face(), theme = view.view(), ade = mode.now() === "ade", name = el("view-label");
 	litView(); // the settings page changes the theme of the mode he came from, and names it
+	showLoan(); // its place is the mode's, which this is said after
 	[name.dataset.m, name.textContent] = ade ? ["view_of_ade", m.view_of_ade()] : ["view_of_dashboard", m.view_of_dashboard()];
 	if (face === "zen" && isTheme(theme)) idle(() => void loadTheme(theme).catch(() => undefined)); // fetched once (registry.ts); its parts take effect on leaving
 	if (face === faceShown) return;
@@ -421,7 +428,7 @@ const stream = createStream({
 	clearTimeout: (id) => window.clearTimeout(id),
 	random: Math.random,
 	hidden: () => document.hidden,
-	onNet: (net) => (linkHome.net(net), core.snapshot(net), withBack((b) => b.net(net))),
+	onNet: (net) => (linkHome.net(net), core.snapshot(net), showLoan(), withBack((b) => b.net(net))),
 	onStatus: (next) => ((next.state !== "live" || next.problem) && back && withBack((b) => b.missed()), report(next)),
 	replaced: () => fetch("./", { cache: "no-store" }).then((r) => r.status === 403),
 });
