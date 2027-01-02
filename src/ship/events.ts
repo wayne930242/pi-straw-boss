@@ -47,14 +47,14 @@ export interface Bodies {
 	left: { join: string; why: string };
 	/** `of`: the entry of a guard step, else the join, or `base` where the base is looked at between two joins. `step`: the command. `on`: the step runs on the base, before anybody is blamed. For a tab `of` is the join, or the run a deployer looks into, and `step` one line on what it is for. For a target's command `of` is the target and `head` the commit it is about. */
 	run: { run: string; kind: RunKind; of: string; head: string; step: string; on?: "base" };
-	/** `word`: a tab's, but a reader's, which is a `verdict`. */
-	end: { run: string; result: Result; exit?: number; line?: string; word?: Word };
+	/** `word`: a tab's, but a reader's, which is a `verdict`. `commit`: what a read named, also when it cannot count as live. `ended`: when the wrapper saw the deploy end, before the server heard of it. */
+	end: { run: string; result: Result; exit?: number; line?: string; word?: Word; commit?: string; ended?: number };
 	verdict: { head: string; ok: boolean; findings: Finding[]; run?: string };
 	back: { entry: string; why: Why; run?: string };
 	/** The targets on the base are others than those in force: from now on these are. */
 	settings: { settings: Settings };
-	/** A read-back that differs from the last one. `version`: what the commit stands for. `foreign`: it stands for none. `upto`: the newest version it contains; a base that is not reset only moves forward, so each one before is in it too. `label`: the first tag with that version that is in it. `failed`: it is this version, whose deploy failed there: `upto` stays as it was, and nothing of it is live. */
-	running: { target: string; commit: string; version?: string; foreign?: true; failed?: string; upto?: string; label?: string };
+	/** A read-back that differs from the last one. `version`: what the commit stands for. `foreign`: it stands for none. `upto`: the newest live version. `missing`: versions below it that this commit does not contain. `label`: the first tag with that version that is in it. `failed`: it is this version, whose deploy failed there: `upto` stays as it was, and nothing of it is live. */
+	running: { target: string; commit: string; version?: string; foreign?: true; failed?: string; upto?: string; missing?: string[]; label?: string };
 	/** A deploy or its read-back failed, and what sb did about it is over. `undone`: what runs there again. `run`: the deploy. `read`: its last read-back. */
 	failed: { target: string; version: string; why: Why; run: string; read?: string; undone?: string };
 	/** The deployer named the entry at fault. */

@@ -9,7 +9,6 @@ import { printShip } from "../shipprint.ts";
 import { type ShipLog, type ShipNet, type ShipView, STEP_WORDS } from "../contracts/ship.ts";
 import { type Question, questions, yesTo } from "./allow.ts";
 import { entriesOf } from "./brief.ts";
-import { nextFor } from "./deploy.ts";
 import { derive, subjects, ticketsIn } from "./derive.ts";
 import { type Body, type Finding, type Pressed, type Said, type Settings, type ShipEvent, shipTab, type Word } from "./events.ts";
 import { type Entry, gateGreen, goodVerdict, joining, lastOf, mergeRuns, pressedOn, serious, type State, waiting } from "./fold.ts";
@@ -21,7 +20,7 @@ import { createRunner, logTail, type Runner } from "./run.ts";
 import { settingsAt, SHIP_JSON } from "./settings.ts";
 import { type Apps, appsOf, openStore, registries, repoOf, type Repo, shipDir, type Store } from "./store.ts";
 import { seated, type TabHost } from "./tabs.ts";
-import { place, targetsOf, yesFor } from "./targets.ts";
+import { place, targetsOf, undoFrom, yesFor } from "./targets.ts";
 import type { TellDeps } from "./tell.ts";
 import { type Held, todoMoves } from "./todos.ts";
 import { type NameOf, viewOf } from "./view.ts";
@@ -269,11 +268,10 @@ export function createShip(d: ShipDeps) {
 		if (hold?.by !== "boss") {
 			if (yesFor(s, on, t)) no(a.say(`${on} 在等老闆同意它的部署指令，go 代替不了。`, `${on} waits for the boss's yes to its deploy command: go does not stand for it.`));
 			if (!hold && place(s, on).bar === undefined) return { ok: true, text: a.say(`${on} 沒有暫停。`, `${on} is not held.`) };
-			if (t.deploy && !t.ask && place(s, on).read?.said === undefined && (await nextFor(s, on, t)).lacks) { const now = short(place(s, on).now!.commit); no(a.say(`新的版本都不包含 ${on} 上正在跑的 ${now}，換上去會蓋掉它。先把 ${now} 合進 ${s.base} 並用 ship 交，再用 go。`, `No newer version contains ${now}, which runs on ${on}, so a deploy would take it away. Merge ${now} into ${s.base} and ship that, then go.`)); }
 		}
-		if (h.store.state.holds[on]?.n !== hold?.n) { if (a.mark) throw new Changed(); no(a.say(`${on} 剛剛變了，再看一次清單。`, `${on} changed just now: look at the list again.`)); }
 		h.store.append(a.by, { ev: "go", on, ...a.mark });
-		const under = h.store.state.holds[on];
+		const under = h.store.state.holds[on], back = undoFrom(s, place(s, on).tries);
+		if (!under && back) return { ok: true, text: a.say(`${on} 繼續了。sb 會先讀回，再決定能不能從 ${back} 換回去。`, `${on} goes on. sb reads it again before deciding whether to go back from ${back}.`) };
 		return { ok: true, text: under ? a.say(`你的暫停結束了，但 ${on} 還停著：${whyLine(a.lang, under.why)}。再用一次 go 讓它繼續。`, `Your pause is over, but ${on} is still held: ${whyLine(a.lang, under.why)}. Another go lets it go on.`) : t.ask ? a.say(`${on} 繼續了；新的版本等下一次計畫。`, `${on} goes on; a new version waits for the next plan.`) : a.say(`${on} 繼續了，會再試最新的版本。`, `${on} goes on: the newest version is tried again.`) };
 	}
 	const findingsIn = (a: Asked): Finding[] => (Array.isArray(a.r.findings) ? a.r.findings : []).slice(0, FINDINGS).map((f: Partial<Finding>): Finding => ({ level: /^P[0-3]$/.test(String(f?.level)) ? f.level! : no("ship verdict: a finding has a level P0 to P3"), text: text(f?.text) ?? no("ship verdict: a finding has a text"), ...(text(f?.entry) ? { entry: text(f?.entry)! } : {}) }));
@@ -347,7 +345,11 @@ export function createShip(d: ShipDeps) {
 		const words = text(a.r.until), until = typeof a.r.until === "number" ? a.r.until : words === undefined ? undefined : untilOf(words, d.now()) ?? no(a.say(`看不懂「${words}」。寫 14:00 或 2h。`, `"${words}" is no time: write 14:00 or 2h.`));
 		if (on !== "lane") targetIn(a, s, on);
 		if (s.holds[on]?.by !== "boss" || s.holds[on].until !== until) h.store.append("boss", { ev: "hold", on, why: { is: "hold" }, ...(until === undefined ? {} : { until }), ...a.mark });
-		if (on !== "lane") return { ok: true, text: a.say(`${on} 暫停了：正在跑的部署會做完，還在排隊的會退出，不再開始新的。`, `${on} is paused: a running deploy ends, one that waits in a line leaves it, and no new one starts.`) };
+		if (on !== "lane") {
+			const x = place(s, on).tries, failed = undoFrom(s, x);
+			const what = failed ? a.say(`${failed} 部署失敗，還沒換回去。`, ` ${failed} failed and is not yet rolled back.`) : x ? a.say(`如果 ${x.version} 失敗，暫停期間不會換回去。`, ` If ${x.version} fails, no undo starts during the pause.`) : "";
+			return { ok: true, text: a.say(`${on} 暫停了：正在跑的部署會做完，還在排隊的會退出，不再開始新的。`, `${on} is paused: a running deploy ends, one that waits in a line leaves it, and no new one starts.`) + what };
+		}
 		return { ok: true, text: a.say("暫停了：正在合併的會做完，不再開始新的。", "Paused: a running join ends, and no new one starts.") };
 	}
 

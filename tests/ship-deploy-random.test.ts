@@ -5,7 +5,7 @@ import { afterEach, test } from "node:test";
 import { questions } from "../src/ship/allow.ts";
 import type { ShipEvent } from "../src/ship/events.ts";
 import { EMPTY, fold, foldAll, type State } from "../src/ship/fold.ts";
-import { rank } from "../src/ship/targets.ts";
+import { covers, rank } from "../src/ship/targets.ts";
 import { commit, git, HOUR, MIN, type Play, ShipWorld } from "./ship-world.ts";
 
 // The invariants of the targets (docs/specs/2027-01-01-ship-registry.md, "Invariants" 1, 4, 7 to 10), over random deploys, reads, crashes, hands, resets of the base and changed commands. Each seed is one repository; a failure names its seed and its steps.
@@ -84,16 +84,25 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`the targets' invariants hold ove
 	for (const key of ["one", "two"]) {
 		const p = s.targets![key]!, h = s.holds[key];
 		if (h) { assert.ok(h.by === "boss" || s.told[h.n] || h.under, `seed ${seed}: ${key} is held and nobody knows`); continue; }
-		if (!newest || questions(s).some((q) => q.asks.some((x) => x.target === key)) || p.bar !== undefined || (key === "two" && rank(p.upto) >= rank(s.targets!.one!.upto))) continue;
+		if (!newest || questions(s).some((q) => q.asks.some((x) => x.target === key)) || p.bar !== undefined || (key === "two" && !covers(s.targets!.one!, newest.version))) continue;
 		assert.equal(p.upto, newest.version, `seed ${seed}: ${key} has ${p.upto}: ${steps.join(", ")}\n${world.kinds()}\n${world.log.slice(-5).join("\n")}`);
 		assert.equal(there(key) === newest.commit || p.now!.commit === there(key), true);
 	}
 });
 
+const ancestry = new WeakMap<ShipWorld, Map<string, boolean>>();
 function check(world: ShipWorld, where: string): void {
 	let s: State = EMPTY;
-	const open = new Map<string, string>(), fresh = new Map<string, boolean>(), down = new Map<string, number>(), said = new Map<string, string>(), waived = new Map<string, string | undefined>(), read = new Map<string, number>(), broken = new Map<string, Set<string>>();
-	const holds = (commit: string, other: string) => { try { git(world.root, "merge-base", "--is-ancestor", other, commit); return true; } catch { return false; } };
+	const open = new Map<string, string>(), fresh = new Map<string, boolean>(), down = new Map<string, number>(), waived = new Set<string>(), read = new Map<string, number>(), broken = new Map<string, Set<string>>();
+	const cache = ancestry.get(world) ?? new Map<string, boolean>();
+	ancestry.set(world, cache);
+	const holds = (commit: string, other: string) => {
+		const key = `${commit}/${other}`;
+		if (!cache.has(key)) {
+			try { git(world.root, "merge-base", "--is-ancestor", other, commit); cache.set(key, true); } catch { cache.set(key, false); }
+		}
+		return cache.get(key)!;
+	};
 	for (const e of world.events) {
 		if (e.ev === "run" && ["deploy", "undo", "readback"].includes(e.kind)) {
 			const p = s.targets![e.of]!, v = s.versions.findLast((x) => x.commit === e.head);
@@ -101,7 +110,9 @@ function check(world: ShipWorld, where: string): void {
 			assert.equal(open.get(e.of), undefined, `1: two commands on ${e.of}, ${where}`);
 			open.set(e.of, e.run);
 			if (e.kind === "readback") { read.set(e.of, e.n); s = fold(s, e); continue; }
-			assert.ok(fresh.get(e.of) || e.kind === "undo", `no good read before a deploy to ${e.of}, ${where}`);
+			assert.ok(fresh.get(e.of), `no good read before ${e.kind} to ${e.of}, ${where}`);
+			assert.notEqual(s.holds[e.of]?.by, "boss", `${e.kind} during his pause, ${where}`);
+			waived.delete(e.of);
 			fresh.set(e.of, false);
 			down.set(e.of, 0);
 			if (e.kind === "deploy") {
@@ -112,19 +123,28 @@ function check(world: ShipWorld, where: string): void {
 				if (there && p.read?.said === undefined) assert.ok(holds(e.head, there), `7: it lacks what runs there, ${where}`);
 				const passed = s.versions.filter((x) => x.alone && (!there || holds(x.commit, there)) && rank(x.version) > rank(p.upto) && rank(x.version) < rank(v.version) && !p.failed.some((f) => f.version === x.version));
 				if (passed.length) assert.ok(p.bar !== undefined, `7: ${passed[0]!.version} was passed without need, ${where}`);
-				if (e.of === "two") assert.ok(rank(v.version) <= rank(s.targets!.one!.upto), `not live on the one before, ${where}`);
-			} else assert.equal(e.step, p.tries!.command, `an undo by another command, ${where}`);
+				if (e.of === "two") assert.ok(holds(s.targets!.one!.now!.commit, e.head) && covers(s.targets!.one!, v.version), `not live on the one before, ${where}`);
+			} else {
+				assert.equal(e.step, p.tries!.command, `an undo by another command, ${where}`);
+				const c = p.read?.commit;
+				assert.ok(!c || c === p.tries!.commit || c === (p.tries!.previous ?? p.tries!.from?.commit), `undo over a foreign commit, ${where}`);
+			}
 		}
 		if (e.ev === "end") for (const [key, run] of open) if (run === e.run) { open.delete(key); if (s.runs[run]!.kind === "readback" && (e.result === "ok" || e.result === "red")) {
 			// A commit, words that somebody let go, or the second failure in a row.
-			if (e.result === "red" && e.exit === 0) { said.set(key, e.line!); down.set(key, 0); fresh.set(key, waived.get(key) === e.line); } else { down.set(key, e.result === "ok" ? 0 : (down.get(key) ?? 0) + 1); fresh.set(key, down.get(key) !== 1); }
+			if (e.result === "ok") waived.delete(key);
+			if (e.result === "red" && e.exit === 0) { down.set(key, 0); fresh.set(key, waived.has(key)); } else { down.set(key, e.result === "ok" ? 0 : (down.get(key) ?? 0) + 1); fresh.set(key, down.get(key) !== 1); }
 		} }
-		if (e.ev === "go" && e.by !== "sb") { waived.set(e.on, said.get(e.on)); if (s.targets?.[e.on]?.read?.said !== undefined) fresh.set(e.on, true); }
+		if (e.ev === "go" && e.by !== "sb" && !s.holds[e.on]?.under) { waived.add(e.on); fresh.delete(e.on); down.delete(e.on); }
 		if (e.ev === "failed") { assert.ok(!e.undone || !broken.get(e.target)?.has(e.undone), `it went back to a version that failed, ${where}`); if (e.why.is === "deploy") broken.set(e.target, new Set([...broken.get(e.target) ?? [], e.version])); }
 		if (e.ev === "running") { const last = Object.values(s.runs).filter((r) => r.kind === "readback" && r.of === e.target).at(-1)!; assert.ok(world.ran.some((r) => r.run === last.run), where); assert.equal(s.runs[last.run]!.end?.result, "ok", `6: what runs there is not from a read, ${where}`);
 			const bad = broken.get(e.target), x = s.targets![e.target]!.tries;
 			assert.ok(!bad?.has(e.upto ?? "") || (x && !x.undo && x.version === e.upto), `${e.upto} failed and is called live, ${where}`);
-			for (const v of bad ?? []) if (rank(v) <= rank(e.upto)) bad!.delete(v);
+			for (const v of s.versions) {
+				if (!covers(e, v.version)) continue;
+				assert.ok(holds(e.commit, v.commit), `${v.version} is called live but is absent from ${e.commit}, ${where}`);
+				bad?.delete(v.version);
+			}
 		}
 		s = fold(s, e as ShipEvent);
 	}

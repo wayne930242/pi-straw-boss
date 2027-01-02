@@ -4,7 +4,8 @@ import { join } from "node:path";
 import type { Why } from "../contracts/ship.ts";
 import { lineNames } from "../lines.ts";
 import { recordRelease, releaseRecorded } from "../pool/releases.ts";
-import type { Body, Result, Target } from "./events.ts";
+import { decide } from "./decision.ts";
+import type { Body, Result } from "./events.ts";
 import { openTabs, type Run, type State, type Version } from "./fold.ts";
 import { baseRef, checkoutAt, contains, git, remoteOf, shaOf, umbrellaAt } from "./git.ts";
 import { AGAIN_MS, FAILING_MS, refusal, soft } from "./lane.ts";
@@ -14,14 +15,15 @@ import { BEGUN, fetchTags, READ_MS, seenIn } from "./seen.ts";
 import { settingsAt } from "./settings.ts";
 import { runDir } from "./store.ts";
 import { type Ask, askFor, cameOf } from "./tabs.ts";
-import { ahead, choose, crossed, type Failure, isFirst, isLive, place, type Place, rank, targetRuns, targetsOf, type Try, yesFor } from "./targets.ts";
+import { ahead, BACK_MS, type Failure, isFirst, isLive, place, type Place, rank, targetRuns, targetsOf, type Try, undoFrom, yesFor } from "./targets.ts";
 import { whyLine } from "./words.ts";
 
 // Deploys (docs/specs/2027-01-01-ship-registry.md, "Deploys"): a merged version is taken to each target, read back there, and undone where it failed. As in the lane, each step is worked out from the events and from what the processes say
 // now, so a new server goes on where the old one was killed. One command at a time runs for a target, and none but a read follows one whose end nobody knows. What runs there is what `read` names; only where there is no `read` an exit says so.
 
 /** How long a deploy may take, and all reads after it; and between two reads that belong together. */
-export const DEPLOY_MS = 3600_000, BACK_MS = 10 * 60_000, EVERY_MS = 20_000;
+export { BACK_MS };
+export const DEPLOY_MS = 3600_000, EVERY_MS = 20_000;
 /** How old a read may be when a deploy starts; how long CI may take; how long a target may say "not now" before somebody hears of it; how often the remote is asked for commits and tags; how often a command may break off. */
 const FRESH_MS = 60_000, CI_MS = 3600_000, NOT_MS = 24 * 3600_000, FETCH_MS = 60_000, LOST = 2;
 /** A deploy whose target has a resource line takes its turn there (`/boss line`), and looks once more before its command begins (seen.ts). The way back goes to the front: until then something broken runs there. */
@@ -29,16 +31,6 @@ const TURN = `exec "$SHIP_NODE" "$SHIP_CLI" turn run --line "$SHIP_TARGET" --wha
 '"$SHIP_COMMAND"`;
 /** A tag that is a version. */
 const LABEL = /^v?(\d+(?:\.\d+)*(?:[-+][\w.+-]+)?)$/;
-
-/** What a target takes next: a version goes only over what it contains, by what was read there last. `lacks`: there are newer versions, and none may go over that. */
-export async function nextFor(s: State, target: string, t: Target): Promise<{ next?: Version; waits?: true; lacks?: Why }> {
-	const { now, read, over } = place(s, target), all = ahead(s, target), own = now?.version ? s.versions.find((v) => v.version === now.version)?.commit : now?.commit; // a stable cut stands for its version
-	if (!all.length) return {};
-	if (read?.said !== undefined) return read.said === over ? choose(s, target, t) : { lacks: { is: "lacks", raw: read.said } };
-	if (!now || !own) return choose(s, target, t);
-	if (await shaOf(s.root!, own)) for (const v of all) if (await contains(s.root!, v.commit, own)) return choose(s, target, t, v.version);
-	return { lacks: now.foreign ? { is: "by-hand" } : { is: "lacks", raw: (now.version ?? now.failed)! } };
-}
 
 export function createDeploys(d: PartDeps): Part {
 	const { store, now } = d, st = () => store.state, root = () => st().root!, add = (...bodies: Body[]) => void store.append("sb", ...bodies), dirOf = (key: string) => join(d.tabs.worktrees, d.id, `deploy-${key}`);
@@ -52,11 +44,11 @@ export function createDeploys(d: PartDeps): Part {
 		const dir = dirOf(key);
 		if (kind === "readback") await fetch();
 		await checkoutAt(root(), dir, head);
-		const run = `r${randomBytes(6).toString("hex")}`, turn = kind !== "readback" && lineNames(d.tabs.stateDir).includes(key), p = place(st(), key), read = targetsOf(st())[key]?.read;
+		const run = `r${randomBytes(6).toString("hex")}`, turn = kind !== "readback" && lineNames(d.tabs.stateDir).includes(key), p = place(st(), key), read = kind === "undo" ? p.tries?.read : targetsOf(st())[key]?.read;
 		const env = { ...commandEnv(d.env), SHIP_REPO: d.name, SHIP_TARGET: key, SHIP_VERSION: version, SHIP_COMMIT: head, SHIP_PREVIOUS: previous, SHIP_CLI: d.cli, SHIP_ROOT: await umbrellaAt(root(), dir), ...(turn ? { SHIP_NODE: process.execPath, SHIP_LIST: d.id, SHIP_RUN: run, SHIP_COMMAND: step, ...(kind === "undo" ? { SHIP_BACK: "the version there failed" } : {}) } : {}) };
 		if (store.closed || st().n !== seen || targetRuns(st(), key).length) return;
 		add({ ev: "run", run, kind, of: key, head, step });
-		d.runner.start(run, { command: turn ? TURN : step, cwd: dir, limitMs: kind === "readback" ? READ_MS : DEPLOY_MS, ...(turn ? { turn: kind === "undo" ? {} : { saw: (p.read?.ok ? p.now?.commit : p.read?.said) ?? "", ...(read ? { read } : {}), version: p.now?.version ?? "" } } : {}) }, env);
+		d.runner.start(run, { command: turn ? TURN : step, cwd: dir, limitMs: kind === "readback" ? READ_MS : DEPLOY_MS, ...(turn ? { turn: { saw: p.read, over: p.over, read, version: p.now?.version ?? "" } } : {}) }, env);
 	}
 	async function fetch(ms = FETCH_MS): Promise<void> {
 		if (now() - fetched < ms) return;
@@ -66,7 +58,7 @@ export function createDeploys(d: PartDeps): Part {
 	/** Whether a command of the target still runs. One that ended is written down. One that never started is not started now: what was read before it may be long past. */
 	async function running(key: string): Promise<boolean> {
 		for (const r of targetRuns(st(), key)) {
-			if (r.kind === "deploy" && st().holds[key]?.by === "boss" && queued(r)) await d.runner.stop(r.run); // his pause: one whose command has not begun begins no more
+			if (r.kind !== "readback" && st().holds[key]?.by === "boss" && queued(r)) await d.runner.stop(r.run); // his pause: one whose command has not begun begins no more
 			let exit = d.runner.exit(r.run);
 			if (!exit) {
 				if (!existsSync(join(runDir(store.dir, r.run), "command.json"))) { add({ ev: "end", run: r.run, result: "stopped" }); continue; }
@@ -84,20 +76,28 @@ export function createDeploys(d: PartDeps): Part {
 		const seen = r.kind === "readback" && result === "ok" ? await seenIn(root(), store.dir, r.run, () => fetch(0)) : {};
 		if (seen.said !== undefined) [result, line] = ["red", seen.said];
 		const then = seen.commit ? await runs(key, seen.commit) : [];
-		add({ ev: "end", run: r.run, result, ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
+		add({ ev: "end", run: r.run, result, ...(seen.commit ? { commit: seen.commit } : {}), ...(r.kind === "deploy" && exit ? { ended: exit.at } : {}), ...(typeof exit?.code === "number" ? { exit: exit.code } : {}), ...(line ? { line } : {}) }, ...then);
 	}
 	/** What a commit that was read says: what it stands for, and what follows from it. */
 	async function runs(key: string, commit: string): Promise<Body[]> {
 		const s = st(), p = place(s, key), x = p.tries;
-		if (x?.undo && commit !== x.from?.commit) return []; // the broken version still answers, or something else does: neither is what was asked for
-		let upto: Version | undefined;
-		if (await shaOf(root(), commit)) for (const v of [...s.versions].reverse()) if (await contains(root(), commit, v.commit)) { upto = v; break; }
-		const sent = x ? (x.undo ? undefined : x.version) : p.lost?.version, left = upto && upto.version !== x?.version && p.broken.includes(upto.version) ? upto : undefined; // what is left of a deploy that failed, or something put on top of it
-		const own = left ? undefined : s.versions.findLast((v) => v.commit === commit)?.version ?? p.cuts[commit] ?? (upto && upto.version === sent ? sent : undefined), wreck = left?.commit === commit ? left.version : undefined;
-		const holds = left ? p.upto : upto?.version, label = left || !upto ? undefined : upto.label ?? await labelOf(upto.commit, commit);
-		const same = p.now?.commit === commit && p.now.version === own && p.now.failed === wreck && p.upto === holds && (left !== undefined || upto?.label === label);
-		const back = !x && !p.lost && rank(holds) < rank(p.upto) ? stop(key, { is: "by-hand" }) : [];
-		return [...(same ? [] : [{ ev: "running" as const, target: key, commit, ...(own ? { version: own } : wreck ? { failed: wreck } : { foreign: true as const }), ...(holds ? { upto: holds } : {}), ...(label ? { label } : {}) }]), ...back, ...(x?.undo ? failed(key, x, x.from!.version ?? commit) : [])];
+		// An observation before going back is evidence for the decision, never for calling the failed version live.
+		if (x && (x.undo ? commit !== x.from?.commit : undoFrom(s, x))) return [];
+		const held: Version[] = [];
+		for (const v of s.versions) if (commit === v.commit || await contains(root(), commit, v.commit)) held.push(v);
+		const upto = held.at(-1), sent = x?.undo ? undefined : x ?? p.lost, end = sent && s.runs[sent.run]?.end;
+		const left = upto && upto.version !== x?.version && p.broken.includes(upto.version) ? upto : undefined;
+		let own = left ? undefined : s.versions.findLast((v) => v.commit === commit)?.version ?? p.cuts[commit];
+		if (!own && !left && sent && end && upto?.version === sent.version) {
+			const made = Number(await git(root(), ["show", "-s", "--format=%ct", commit])) * 1000;
+			if (made <= (end.ended ?? end.at)) own = sent.version;
+		}
+		const wreck = left?.commit === commit ? left.version : undefined;
+		const live = left ? held.filter((v) => isLive(s, key, v.version)) : held, holds = live.at(-1)?.version;
+		const missing = s.versions.filter((v) => rank(v.version) < rank(holds) && !live.includes(v)).map((v) => v.version);
+		const label = left || !upto ? undefined : upto.label ?? await labelOf(upto.commit, commit);
+		const same = p.now?.commit === commit && p.now.version === own && p.now.failed === wreck && p.upto === holds && missing.join() === (p.missing ?? []).join() && (left !== undefined || upto?.label === label);
+		return [...(same ? [] : [{ ev: "running" as const, target: key, commit, ...(own ? { version: own } : wreck ? { failed: wreck } : { foreign: true as const }), ...(holds ? { upto: holds } : {}), ...(missing.length ? { missing } : {}), ...(label ? { label } : {}) }]), ...(x?.undo ? failed(key, x, x.from!.version ?? commit) : [])];
 	}
 	/** The first tag that holds the version and is in what runs there. */
 	const labelOf = async (version: string, commit: string) => (await git(root(), ["for-each-ref", "--sort=creatordate", `--contains=${version}`, `--merged=${commit}`, "--format=%(refname:strip=2)", "refs/tags"])).split("\n").find((t) => LABEL.test(t));
@@ -107,44 +107,38 @@ export function createDeploys(d: PartDeps): Part {
 	/** sb stops it once: what stopped it first stands until somebody lets it go on, unless this says more of the same. */
 	const stop = (key: string, why: Why, run?: string, more = false): Body[] => (!more && hard(key) ? [] : [{ ev: "hold", on: key, why, ...(run ? { run } : {}) }]);
 	/** "Not now" is no failure; after a day somebody hears of it, and sb asks on. */
-	const waits = (key: string, { since, line, run }: NonNullable<Place["notNow"]>) => { if (now() - since >= NOT_MS && !st().holds[key]) add({ ev: "hold", on: key, why: { is: "not-now", ...(line ? { raw: line } : {}) }, until: now() + AGAIN_MS, run }); };
+	const waits = (key: string, { since, line, run }: NonNullable<Place["notNow"]>) => { if ((now() - since >= NOT_MS || undoFrom(st(), place(st(), key).tries)) && !st().holds[key]) add({ ev: "hold", on: key, why: { is: "not-now", ...(line ? { raw: line } : {}) }, until: now() + AGAIN_MS, run }); };
 	/** It failed, and what sb did about it is over. The stop comes first: cut off between the two lines, the failure is worked out again. */
-	function failed(key: string, x: Try, undone?: string, held?: Why["is"]): Body[] {
+	function failed(key: string, x: Try, undone?: string, held?: Why): Body[] {
 		const s = st(), r = s.runs[x.run], red = r?.end?.result === "red", read = x.bad ?? Object.values(s.runs).findLast((y) => y.kind === "readback" && y.of === key && y.end && y.n > (r?.n ?? 0))?.run, raw = red ? r.end!.line : s.runs[read ?? ""]?.end?.line;
-		const row = new Set([...place(s, key).row, x.version]), is = held ?? (row.size > 1 ? "twice" : undefined), said = raw ? { raw } : {};
-		return [...(is ? stop(key, { is, ...said }, held === "undo" ? x.undo : x.run) : []), { ev: "failed", target: key, version: x.version, why: { is: red ? "deploy" : "readback", ...said }, run: x.run, ...(!red && read ? { read } : {}), ...(undone ? { undone } : {}) }];
+		const row = new Set([...place(s, key).row, x.version]), said = raw ? { raw } : {}, why = held ?? (row.size > 1 ? { is: "twice" as const } : undefined);
+		return [...(why ? stop(key, { ...said, ...why }, why.is === "undo" ? x.undo : x.run) : []), { ev: "failed", target: key, version: x.version, why: { is: red ? "deploy" : "readback", ...said }, run: x.run, ...(!red && read ? { read } : {}), ...(undone ? { undone } : {}) }];
 	}
 
 	// ---- one deploy
 	async function goOn(key: string, p: Place, x: Try): Promise<void> {
 		const r = st().runs[x.undo ?? x.run], end = r?.end;
 		if (!end) return;
-		/** True once the target was read since that command; else a read starts, or is waited for. */
-		const read = async (): Promise<boolean> => {
-			if (p.blind >= LOST) { add(...stop(key, { is: "lost", raw: x.read! })); return false; }
-			const age = p.read ? now() - p.read.at : Infinity;
-			if (age < EVERY_MS) { soon(EVERY_MS - age); return true; }
+		const age = p.read ? now() - p.read.at : Infinity;
+		const read = async () => {
+			if (p.blind >= LOST) return add(...stop(key, { is: "lost", raw: x.read! }));
+			if (age < EVERY_MS) return soon(EVERY_MS - age);
 			await begin("readback", key, r.head, x.read!, x.undo ? x.from?.version ?? "" : x.version);
-			return false;
 		};
-		if (!x.undo) {
-			if (end.result === "red" || x.spent >= BACK_MS) return undo(key, x);
-			if (x.read) return void await read();
-			const label = await labelOf(x.commit, x.commit);
-			return add({ ev: "running", target: key, commit: x.commit, version: x.version, upto: x.version, ...(label ? { label } : {}) }); // nothing but its exit says so
+		if (x.undo && (end.result === "red" || x.spent >= BACK_MS || x.broke >= LOST || (x.broke && !x.read))) return add(...failed(key, x, undefined, { is: "undo" }));
+		if (x.undo ? end.result === "ok" : !undoFrom(st(), x)) {
+			if (x.read) return read();
+			return add(...await runs(key, x.undo ? x.from!.commit : x.commit));
 		}
-		if (end.result === "red" || x.spent >= BACK_MS || x.broke >= LOST || (x.broke && !x.read)) return add(...failed(key, x, undefined, "undo"));
-		if (end.result === "ok") return x.read ? void await read() : add({ ev: "running", target: key, commit: x.from!.commit, ...(x.from!.version ? { version: x.from!.version } : { foreign: true as const }), ...(p.upto ? { upto: p.upto } : {}) }, ...failed(key, x, x.from!.version ?? x.from!.commit));
-		if (end.result === "notnow" && now() - end.at < AGAIN_MS) return p.notNow && waits(key, p.notNow);
-		if (!x.read || await read()) await undo(key, x); // it broke off, or said "not now": the target was read, and is not back
-	}
-	/** Back to what step 1 read there, if it can be undone and anything good is known. A commit that stands for a version is asked for by that version, so its stable cut is found again. */
-	async function undo(key: string, x: Try): Promise<void> {
-		const s = st(), { from } = x;
-		if (crossed(s, x)) return add(...failed(key, x, undefined, "alone"));
-		const to = from && (s.versions.find((v) => v.version === from.version)?.commit ?? from.commit);
-		if (!to || !await shaOf(root(), to)) return add(...failed(key, x, undefined, "last-good"));
-		await begin("undo", key, to, x.command, from.version ?? "", x.commit);
+		// Even the first undo needs a read since the command ended. A line that did not let it start may have seen a hotfix: look now, not in a quarter of an hour.
+		if (p.notNow) waits(key, p.notNow);
+		const choice = await decide(st(), key, p.read, x);
+		if (st().n !== seen) return;
+		if (choice.is === "hold") return add(...failed(key, x, undefined, choice.why));
+		if (st().holds[key]?.by === "boss") return;
+		if (p.notNow && now() - p.notNow.at < AGAIN_MS && p.read) return;
+		if (x.read && (!p.read || age >= FRESH_MS || choice.is === "wait")) return read();
+		if (choice.is === "undo") await begin("undo", key, choice.head, x.command, x.from!.version ?? "", p.read?.commit ?? "");
 	}
 	/** The deployer's look into a failure: true while the target waits for it, as both work in one folder. */
 	async function looked(key: string, f: Failure): Promise<boolean> {
@@ -170,8 +164,11 @@ export function createDeploys(d: PartDeps): Part {
 		if (p.tries) return goOn(key, p, p.tries);
 		if (!t || t.ask || !s.versions.length || (p.look && await looked(key, p.look))) return;
 		if (yesFor(s, key, t) || (!t.deploy && !t.read)) return;
-		const free = !h || soft(h), all = ahead(s, key), behind = all.length > 0, { next, waits: later, lacks } = free && t.deploy ? await nextFor(s, key, t) : {}, r = p.read, age = r ? now() - r.at : Infinity, due = lacks ? all.at(-1) : later ? undefined : next;
-		if (p.notNow && now() - p.notNow.at < AGAIN_MS && (p.notNow.kind === "readback" || !t.read || (r && !lacks))) return waits(key, p.notNow); // but what runs there is read once: it may be why a turn was not taken
+		const all = ahead(s, key), behind = all.length > 0, r = p.read, age = r ? now() - r.at : Infinity;
+		const choice = await decide(s, key, r);
+		if (st().n !== seen) return;
+		const due = choice.is === "deploy" ? choice.next : t.deploy && (!h || soft(h)) && (choice.is === "hold" || !r || r.failed === 1 || r.commit !== p.now?.commit && r.ok) ? all.at(-1) : undefined;
+		if (p.notNow && now() - p.notNow.at < AGAIN_MS && (p.notNow.kind === "readback" || !t.read || (r && choice.is !== "hold"))) return waits(key, p.notNow); // but what runs there is read once: it may be why a turn was not taken
 		if (t.read) {
 			if (p.blind >= LOST) return add(...stop(key, { is: "lost", raw: t.read }));
 			// A deploy starts on a read that began after its version was merged and is at most a minute old, and never on the first that failed.
@@ -184,10 +181,8 @@ export function createDeploys(d: PartDeps): Part {
 			else if (h && mine && !behind && p.read?.ok) add({ ev: "go", on: key });
 			return;
 		}
-		if (lacks) return add(...stop(key, lacks));
-		if (!next || later) return;
-		if (p.lost && (p.lost.times >= LOST || !t.read)) return add(...stop(key, { is: "lost", raw: t.deploy }, p.lost.run));
-		await begin("deploy", key, next.commit, t.deploy, next.version, p.now?.commit);
+		if (choice.is === "hold") return add(...stop(key, choice.why, p.lost?.run));
+		if (choice.is === "deploy") await begin("deploy", key, choice.next.commit, t.deploy, choice.next.version, r?.said === undefined ? p.now?.commit : "");
 	}
 	/** The targets on the base as it was last fetched; a file that does not read leaves those in force. */
 	async function settings(): Promise<void> {

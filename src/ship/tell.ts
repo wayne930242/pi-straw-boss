@@ -3,7 +3,7 @@ import { messageId } from "../server/tellonce.ts";
 import type { Why } from "../contracts/ship.ts";
 import type { Owed, State } from "./fold.ts";
 import type { Part, PartDeps } from "./parts.ts";
-import { firsts, place, targetsOf } from "./targets.ts";
+import { firsts, place, targetsOf, undoFrom } from "./targets.ts";
 import { logLines } from "./run.ts";
 import { type Lang, line, repairOf, type Say, sayIn, short, todoOpens, wayOn, wayOnTarget, whyLine } from "./words.ts";
 
@@ -46,8 +46,13 @@ export function createTell(d: PartDeps): Part {
 	const stopped = (o: Owed, s: State): Why | undefined => (o.is === "unknown" ? s.unknown && { is: "unknown-event", raw: s.unknown.what } : [s.holds[o.on!], s.holds[o.on!]?.under].find((h) => h?.n === o.n)?.why);
 	function text(o: Owed, s: State, stop: Why | undefined): { what: string; log?: string[]; way?: string } {
 		const lang = d.lang(), say = sayIn(lang), base = s.base!;
+		if (o.is === "undo") {
+			const paused = s.holds[o.on!]?.by === "boss";
+			return { what: say(`${d.name} 的 ${o.on} 部署 ${o.version} 失敗，${paused ? "目標暫停中，繼續後才會試著換回去" : "換回去的指令沒能開始，sb 會再試"}。`, `${d.name} on ${o.on}: ${o.version} failed. ${paused ? "The target is paused, so it has not gone back." : "The undo did not start. sb will try again."}`) };
+		}
 		if (stop && o.on !== undefined && o.on !== "lane" && o.on !== "settings") {
-			const log = s.holds[o.on]?.run ? logLines(d.store.dir, s.holds[o.on]!.run!, 20) : [], runs = place(s, o.on).now;
+			const log = s.holds[o.on]?.run ? logLines(d.store.dir, s.holds[o.on]!.run!, 20) : [], p = place(s, o.on), runs = p.read?.said !== undefined || (p.read?.commit && p.read.commit !== p.now?.commit) ? undefined : p.now, failed = undoFrom(s, p.tries);
+			if (failed && stop.is === "not-now") return { what: say(`${d.name} 的 ${o.on} 部署 ${failed} 失敗，還沒換回去：${line(stop.raw ?? "現在不行")}`, `${d.name} on ${o.on}: ${failed} failed and is not yet rolled back: ${line(stop.raw ?? "not now")}`), log: quoted(log, say), way: wayOnTarget(lang, stop, o.on, base, false) };
 			return { what: `${say(`${d.name} 的 ${o.on} 暫停部署了`, `Deploys of ${d.name} to ${o.on} are held`)}${say("。", ". ")}${whyLine(lang, stop)}${runs ? say(`。最後讀到那裡是 ${runs.version ?? runs.failed ?? short(runs.commit)}`, `. Last read there: ${runs.version ?? runs.failed ?? short(runs.commit)}`) : ""}`, log: quoted(log, say), way: wayOnTarget(lang, stop, o.on, base, !targetsOf(s)[o.on]?.deploy) };
 		}
 		if (stop) {
@@ -69,7 +74,7 @@ export function createTell(d: PartDeps): Part {
 	}
 	async function tell(o: Owed, s: State): Promise<void> {
 		const stop = o.entry ? undefined : stopped(o, s), entry = s.entries[o.entry ?? ""];
-		if ((!stop && !entry) || !s.owed.includes(o)) return;
+		if ((!stop && !entry && o.is !== "undo") || !s.owed.includes(o)) return;
 		const owner = entry?.owner, { what, log = [], way } = text(o, s, stop), body = [what, ...log, ...(way ? [way] : [])].join("\n"), told = (h: Hearer, as: "owner" | "lead" | "tower") => void d.store.append("sb", { ev: "told", of: o.n, ...(o.entry ? { entry: o.entry } : {}), session: h.session, name: h.name, as });
 		const heir = owner ? await d.heir(owner.session) : undefined;
 		if (owner) {
@@ -86,7 +91,7 @@ export function createTell(d: PartDeps): Part {
 		else if (lead && lead.session !== heir?.session && await send(lead, body, o)) return told(lead, "lead");
 		const tower = d.tower(body, `ship:${d.id}:${o.n}${o.entry ? `:${o.entry}` : ""}`, owner?.workspace);
 		if (tower) return told(tower, "tower");
-		const one = stop && (await each(Object.values(s.entries).filter((e) => e.state === "ready").map((e) => e.owner.session), body, o) ?? last);
+		const one = (stop || o.is === "undo") && (await each(Object.values(s.entries).filter((e) => e.state === "ready" || (o.on && e.version === (o.version ?? place(s, o.on).tries?.version ?? place(s, o.on).failed.at(-1)?.version))).map((e) => e.owner.session), body, o) ?? last);
 		if (one) told(one, "owner");
 	}
 	return { tells: true, async tick(state) { for (const o of state.owed) await tell(o, d.store.state); } };

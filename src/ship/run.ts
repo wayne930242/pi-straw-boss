@@ -11,6 +11,7 @@ import { forgetOwned, noteOwned } from "../procs/killguard.ts";
 import { readTable } from "../procs/table.ts";
 import { awakeStep, type Stamp } from "../server/awake.ts";
 import { beganOf } from "../startof.ts";
+import type { Turn } from "./decision.ts";
 import { runDir, shipDir } from "./store.ts";
 import { TURNS } from "./words.ts";
 
@@ -18,7 +19,7 @@ import { TURNS } from "./words.ts";
 // does not take it along: the wrapper keeps the log and the time limit and writes `exit.json`, by which the next server knows how it ended. A guard or gate step runs inside `heavy run`; `merge` holds no slot.
 
 export interface Command { command: string; cwd: string; limitMs: number; /** Takes a heavy slot, under this label. */ heavy?: string;
-	/** It takes its turn on a resource line (deploy.ts), so what it was started on may be long past by then (seen.ts). `saw`: what was read there, missing for an undo. `read`, `version`: how it was read. */ turn?: { saw?: string; read?: string; version?: string } }
+	/** The turn may come hours later. `ship look` checks the decision again (seen.ts). */ turn?: Turn }
 export interface Exit { /** `null`: a signal ended it, so nobody knows how it would have ended. */ code: number | null; /** It was told to end. */ stopped?: true; /** It ran into its limit. */ late?: true; at: number }
 export interface Runner {
 	start(run: string, c: Command, env: NodeJS.ProcessEnv): void;

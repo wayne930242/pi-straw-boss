@@ -91,11 +91,11 @@ A **first target** below is one with neither `after` nor `ask`. A key with sever
 - **`base` is fixed** when the repository is switched on. Changing it takes `/boss ship on` again.
 - **A wrong file:** each joined head's `ship.json` is checked before the gate, and the entry that broke it comes back. If the base has a wrong one all the same, the last valid settings stay in force and the lead is told, so its repair can ship. With none valid yet nothing is joined, and the lane goes on by itself once the file reads well.
 - **His yes to a target.** A target without `ask` is held until the boss presses yes once, on a card with its name and its command, when: sb has never deployed there, its `deploy` changed, or it had `ask` before. One card holds the new and the changed targets of a repository. A target that had `ask` gets a card of its own, since that yes lets versions reach a customer without him from then on. `/boss ship on`, typed by him, shows them all and counts as that yes, but for a target that had `ask`.
-- **How commands run:** `sh -c`, in a clean worktree of the version. It starts empty, without `node_modules`, so a gate installs what it needs itself; ignored files stay for the next run. A command ends when its shell does. What it left running in its group is ended, and its output is waited for 2 seconds at most, so a server that a gate starts holds up no lane. Where `heavy run` itself was killed, its program is ended the same way, known by its start time, which `heavy run` writes down for a lane alone (`SB_HEAVY_SLOT_BEGAN`). Each command gets `MSBUILDDISABLENODEREUSE=1`, unless the environment sets it, so that no build of another project runs on nodes that end with this one. It also gets `SHIP_REPO`, `SHIP_TARGET`, `SHIP_VERSION`, `SHIP_COMMIT`, `SHIP_PREVIOUS` (what ran before), `SHIP_CLI` (sb's own `cli.mjs`) and `SHIP_ROOT`. A gate and `merge` also get `SHIP_BRANCH` (`ship/<version>`), which goes when the join ends. `SHIP_VERSION` is empty when an undo asks for a commit that stands for no version. `SHIP_ROOT` is a clean worktree of the umbrella at the tip of its default branch, one per command's worktree, which sb fetches and refreshes before each run; a shared main checkout can be far behind. Without an umbrella it is the command's own worktree.
-- **Exit 75** is "not now": closed hours, a lock held elsewhere. sb asks again every 15 minutes, calls it no failure, and tells the lead after 2 hours for a gate or `merge` and 24 for a target. That stop goes as soon as the command that said it ends otherwise or is no longer wanted, whatever else runs then. A command that breaks off twice after it is a stop of its own. Git that failed, or a checkout with changes, is no longer the reason as soon as the lane does not wait for that. The list and the plan show the command's last line, so that is also how a target says that another app has to be newer there first, or that a version is barred at one customer. Any other status but 0 failed.
+- **How commands run:** `sh -c`, in a clean worktree of the version. It starts empty, without `node_modules`, so a gate installs what it needs itself; ignored files stay for the next run. A command ends when its shell does. What it left running in its group is ended, and its output is waited for 2 seconds at most, so a server that a gate starts holds up no lane. Where `heavy run` itself was killed, its program is ended the same way, known by its start time, which `heavy run` writes down for a lane alone (`SB_HEAVY_SLOT_BEGAN`). Each command gets `MSBUILDDISABLENODEREUSE=1`, unless the environment sets it, so that no build of another project runs on nodes that end with this one. It also gets `SHIP_REPO`, `SHIP_TARGET`, `SHIP_VERSION`, `SHIP_COMMIT`, `SHIP_PREVIOUS` (the commit that ran before, empty if the read named none), `SHIP_CLI` (sb's own `cli.mjs`) and `SHIP_ROOT`. A gate and `merge` also get `SHIP_BRANCH` (`ship/<version>`), which goes when the join ends. `SHIP_VERSION` is empty when an undo asks for a commit that stands for no version. `SHIP_ROOT` is a clean worktree of the umbrella at the tip of its default branch, one per command's worktree, which sb fetches and refreshes before each run; a shared main checkout can be far behind. Without an umbrella it is the command's own worktree.
+- **Exit 75** is "not now": closed hours, a lock held elsewhere. sb asks again every 15 minutes, calls it no failure, and tells the lead after 2 hours for a gate or `merge` and 24 for a target. An undo that cannot start is told at once, since the failed version may still be there. That stop goes as soon as the command that said it ends otherwise or is no longer wanted, whatever else runs then. A command that breaks off twice after it is a stop of its own. Git that failed, or a checkout with changes, is no longer the reason as soon as the lane does not wait for that. The list and the plan show the command's last line, so that is also how a target says that another app has to be newer there first, or that a version is barred at one customer. Any other status but 0 failed.
 - **A gate on a shared machine** takes its turn inside the command: `node "$SHIP_CLI" turn run --line box --what gate --est 20-40m -- scripts/gate`.
   Time in a line of sb does not count against the limits: sb finds the waiting entry by its process.
-- **`read`** exits 0 only when the target is healthy, and prints the running commit: the first word of 7 to 40 hex digits that names a commit, after a fetch. A whole id of 40 digits counts where it stands first, also when no fetch brings it. Exit 0 without a commit is no failed `read`: something runs there, and git does not know what, so the target is held ([Deploys](#deploys)). A target that knows only its version prints the commit of its tag: `git rev-list -n 1 "v$version"`.
+- **`read`** exits 0 only when the target is healthy, and prints the running commit: the first word of 7 to 40 hex digits that names a commit, after a fetch. A whole id of 40 digits ends the search. If git does not know it after a fetch, it counts as words, not as a commit. Exit 0 without a commit is no failed `read`: something runs there, and git does not know what, so the target is held ([Deploys](#deploys)). A target that knows only its version prints the commit of its tag: `git rev-list -n 1 "v$version"`.
 - **A stable cut** for customers belongs in the `deploy` of the first target after the test target. It may live on another branch, as long as it contains the version; its back-merge is an ordinary `ship`, or no move at all when it brings only [release files](#one-join). It cuts and builds once per version and takes the finished one the next time. Targets deploy side by side, so it holds a lock of its own while it cuts. The target reports the cut's commit, which contains the version, so D6 holds.
 - **A hotfix from the last tag** stays the project's own script; its back-merge is an ordinary `ship`.
 - **Limits** are constants and count awake time (`src/server/awake.ts`): a gate step 3 hours, a deploy 1 hour, read-back 10 minutes, asked every 20 seconds.
@@ -125,12 +125,12 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `round` | `join, round, base, head, tree, entries[], resolved[], moved?` | the joined head is fixed. `moved`: the base had moved under the round before |
 | `left` | `join, why` | a join ended without a merge: urgent, `go`, everybody got off. Its entries that are left wait again |
 | `run` | `run, kind, of, head, step, on?` | something starts; its process stands in `runs/<id>/proc.json`. `step`: the command. `on: base`: a gate step that is tried on the base first. `kind`: `guard, gate, merge, read, joiner, deploy, readback, undo, deployer` |
-| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?` | it ended. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
+| `end` | `run, result: ok \| red \| notnow \| stopped \| lost, exit?, line?, word?, commit?, ended?` | it ended. `commit`: what a read named, even when it cannot count as live. `ended`: when the wrapper saw the deploy end. `word {do, entry?, why?, head?}`: the one call of a joiner or a deployer |
 | `verdict` | `run?, head, ok, findings[] {entry?, level, text}` | the reader's one call; without `run`, a reviewer child's about a commit |
 | `back` | `entry, why, run?` | an entry gets off. `why.is`: `guard, conflict, red, read, behind, settings` |
 | `merged` | `version, join, commit, tree, entries[], unchecked?, noTests?, greenAfterRerun?` | the base was read back and holds the commit. `unchecked`: its tree is not the one that passed, see [Another tree](#one-join). With the name of a version that is there already, it adds entries which that one carried |
 | `settings` | `settings` | the targets on the base are others than those in force; until the next join they stand here, so a new target is seen and asked about at once |
-| `running` | `target, commit, version?, foreign?, failed?, upto?, label?` | a read-back that differs from the last one. `failed`: it is that version, whose deploy failed there; then it has no `version`, and `upto` stays as it was. `version`: what the commit stands for. `upto`: the newest version it contains. `label`: the first tag that holds that version and is in what runs there. What is read during an undo is written only once it is what was asked for, so a broken version that still answers is never live |
+| `running` | `target, commit, version?, foreign?, failed?, upto?, missing[]?, label?` | a read-back that differs from the last one. `failed`: its deploy failed there, so it has no `version` and adds no live version. `version`: what the commit stands for. `upto`: the newest live version. `missing`: versions below it that the commit lacks. `label`: the first tag that holds that version and is in what runs there. What is read during an undo is written only once it is what was asked for, so a broken version that still answers is never live |
 | `failed` | `target, version, why, run, read?, undone?` | a deploy or its read-back failed, and the way back is over. `read`: the last read-back before it |
 | `blame` | `entry, target?, why` | the deployer named the entry at fault, or the reader after another tree |
 | `hold`, `go` | `on: lane \| settings \| <target>`, and for `hold` `why, until?, run?` | sb, the deployer or the boss. `settings`: the base has a wrong `ship.json`; the lane goes on with the last valid ones. A `hold` of sb during the boss's pause is told at once. That one, and one that stood before his pause and does not lift by itself, stands when he lifts the pause |
@@ -189,7 +189,7 @@ Each is a test. A random run of calls, crashes and results checks them all.
 4. `merged.tree`, unless `unchecked`, passed every gate step there is and was read: in this join, or by its own review in the one case of [The read](#the-read). Only release files of a foreign commit may differ. No target takes an `unchecked` version.
 5. The base is only ever moved forward, never with force. `ship/<version>` is sb's own; a new round replaces it with a lease.
 6. No event has an agent's word as its proof of green, merged or live.
-7. A target passes an `alone` version only by running it, or, if it failed, together with its repair. It never takes a version that lacks what runs there, except as an undo.
+7. A target passes an `alone` version only by running it, or, if it failed, together with its repair. Each candidate must contain what runs there. An undo can replace only the failed version or what ran before it. In either direction, going over a successful read that named no known commit takes one explicit `go`.
 8. Nothing runs on an `ask` target without an `answer: yes` to that very plan, and nothing on another target without his `allow` for its present command.
 9. Folding the events twice, or cutting them at any line and going on, gives a valid state.
 10. Every accepted entry reaches an end, or stands under a `stopped` or `held` with a reason somebody was told.
@@ -363,14 +363,18 @@ A second run that is green counts once per join, and the version says 重跑後�
 
 After each merge, and every 15 minutes, sb looks at each target without `ask`. If it is free and not held, it takes the next version.
 
-**What runs there** is the commit `read` names. If sb's own deploy put it there, it stands for that version, also when it is a stable cut; else it stands for itself.
+**What runs there** is the commit `read` names. A stable cut can stand for the version sb sent only if the cut contains it and its committer date is no later than the end of the command, also when the deploy broke off.
+A later commit stands for itself, even if it contains the whole version.
 
-**Next.** A version can be taken when it is not `unchecked`, contains what runs there, is live on the target's `after`, has not failed there, and was not merged before a failure there. Of these:
+**Next.** A version can be taken when it is not `unchecked`, contains what runs there, is live on the target's `after`, has not failed there, and was not merged before a failure there.
+Check each candidate separately: after a reset of the base, even the newest version may lack an earlier one.
+Of these:
 
 1. Take the newest up to the first `alone` one, that one not included; if there is none before it, take the `alone` one. Without an `alone` one, take the newest.
 2. After an `alone` version that failed, the newest version merged since then carries it: both are one step. So does the next one that can be taken after an `alone` version that cannot be (`unchecked`, or merged before a failure there); that one goes by itself.
 
-**Hold and tell** instead, when newer versions exist but none contains what runs there (a hotfix not merged back, a commit git does not know, or a base that was reset), when `read` ended well and named no commit, or when the target went back without sb. What `read` printed is quoted, and `go` lets a version go over exactly that. One function answers this from the last read (`nextFor`), for the deploy and for `go`.
+**Hold and tell** when newer versions exist but none contains what runs there (a hotfix not merged back or a base that was reset), when `read` ended well and named no known commit, or when the target went back without sb.
+One function (`decide`) answers deploy, undo, hold or wait from the target, the read and the versions, also inside a turn.
 
 **One deploy:**
 
@@ -382,20 +386,34 @@ After each merge, and every 15 minutes, sb looks at each target without `ask`. I
 A target without `deploy` skips step 2 and waits up to an hour for CI. That hold lifts by itself when the version appears. There the push is the deploy, so sb cannot hold it, wait for a window, take turns or undo. A project that needs these takes the deploy out of its CI, which then only builds, and gives sb `deploy` and `read`; `deploy` waits for the build itself or answers 75 until it is there.
 
 If a resource line has the target's name (`/boss line`), the deploy takes its turn there. That is how a machine shared with other work is kept apart, with no setting.
-The turn can come hours after step 1, so sb reads again inside it, right before the command (`cli.mjs ship look`). If that says anything else than step 1, the command does not run, the turn ends with 75, and the target is read anew. The boss's pause takes a deploy off its line while its command has not begun. An undo goes to the front with `--urgent`, and neither his pause nor another read stops it: until it has run, something broken runs there.
+The turn can come hours after step 1, so sb reads again inside it, right before the command (`cli.mjs ship look`).
+An undo goes to the front with `--urgent` and reads again too.
+A different commit, a different kind of answer or a different decision ends the turn with 75 before the command runs, and sb reads anew.
+His pause stops either command until it has begun, also in a line.
+The reply and the list name a failed version that has not been rolled back. If the failure comes after the reply, sb sends word then.
+When the pause ends, sb reads again before trying the undo.
 
 Git that fails for a target, or a worktree that cannot be cleaned, is told after half an hour, as for the lane. sb tries on, and the stop goes with the first pass that works.
 A stop goes with its target when `ship.json` no longer names that. The boss's pause stays, since the target may come back.
 
 **Failed:**
 
-1. sb undoes first: `deploy` with what step 1 read there, then `read` until it names that very commit; one that contains it is the broken version still running. If step 1's `read` had failed, sb takes the last version that was live there. A commit that stands for a version is asked for by that version, so its stable cut is found again. It never goes back to a version whose own deploy failed there last. It does not when the step crossed an `alone` version, when the target has no `deploy`, or when nothing good is known. Then the target is held.
+1. Before each undo, sb needs a read begun after the last command ended, with the same retry and `go` rules as for a deploy.
+   If it names neither the failed commit nor what ran before, sb holds the target (`by-hand`) and tells the lead or the tower instead.
+   Otherwise sb runs `deploy` with what step 1 read there, then `read` until it names that very commit.
+   A stable cut is asked for by its version.
+   If step 1 failed or the previous version itself failed, sb goes back to the last good version instead.
+   With no `read` command, nothing good to go back to or an `alone` version crossed, sb holds the target.
 2. The version is marked as failed on that target. If it still answers, `read` says only that it runs there: it is live once a later deploy of it passes, or inside a newer version. Merging goes on.
 3. The deployer starts, in the target's worktree, so nothing else runs for that target until it has answered. The list shows it at the target, and its tab ends after an hour in all. It reads the logs and calls one verb: `again` for a fault of the network or the machine (once per version), `blame` for an entry, or `hold`.
 4. The blamed entry's owner is told and repairs it with a new entry. The next version merged after the failure is tried.
 5. Two versions in a row that fail hold the target.
 
-A held target goes on with `go`, or by itself at the time given with the hold. `go` tries the newest version again, also one that failed there. On a target with `ask` it only lifts the hold; the version waits for the next plan. Where newer versions lack what runs there, `go` is refused, and the message names the way on: merge that commit back and ship it.
+A held target goes on with `go`, or by itself at the time given with the hold.
+An explicit `go` asks for a fresh read and lets the next deploy or undo go over words, even if they change.
+That permission ends when the command starts or a read names a known commit. If no candidate contains that commit, sb holds the target again.
+Unless an undo is pending, `go` tries the newest eligible version, even one that failed there.
+On a target with `ask` it only lifts the hold; the version waits for the next plan.
 
 ## Customers
 

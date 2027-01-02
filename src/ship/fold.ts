@@ -1,6 +1,6 @@
 import type { Why } from "../contracts/ship.ts";
 import type { Bodies, Finding, Pressed, Result, Settings, ShipEvent, TabKind, Unknown } from "./events.ts";
-import { foldTargets, onTarget, type Place } from "./targets.ts";
+import { foldTargets, onTarget, type Place, undoFrom } from "./targets.ts";
 
 // The state of a ship registry, folded from its events (docs/specs/2027-01-01-ship-registry.md, "States"). Pure: no clock, no disk, no git. Plain objects all through, so `base.json` is the state as it is.
 
@@ -32,7 +32,7 @@ export interface Hold extends Omit<Of<"hold">, keyof Pressed> { n: number; since
 export interface Version extends Of<"merged"> { n: number; at: number; /** Nothing undoes one of its entries. */ alone?: true; /** Its tag, as read where it runs. */ label?: string; places: { id: string; place: number; title: string }[] }
 export interface Verdict extends Of<"verdict"> { n: number; at: number; by: string }
 /** An event somebody has to hear of. */
-export interface Owed { n: number; at: number; is: "back" | "gone" | "off" | "merged" | "blame" | "hold" | "unknown"; entry?: string; on?: string }
+export interface Owed { n: number; at: number; is: "back" | "gone" | "off" | "merged" | "blame" | "hold" | "unknown" | "undo"; entry?: string; on?: string; version?: string }
 export interface State {
 	n: number;
 	/** Missing before the first call. */
@@ -90,6 +90,13 @@ export function fold(state: State, e: ShipEvent | Unknown): State {
 	if (e.n <= state.n) return state; // it is in the state already: a crash fell between the new base.json and the old lines' end
 	const s = folded({ ...state, n: e.n }, e);
 	foldTargets(s, e);
+	if (e.ev === "end") {
+		const r = s.runs[e.run], on = r?.of, failed = on && undoFrom(s, s.targets?.[on]?.tries);
+		// A failure that comes after the reply to his pause, or a turn lost before the undo began. Neither is a new stop to lift.
+		if (on && failed && (s.holds[on]?.by === "boss" ? !undoFrom(state, state.targets?.[on]?.tries) : r?.kind === "undo" && e.result === "stopped")) {
+			s.owed = [...s.owed, { n: e.n, at: e.at, is: "undo", on, version: failed }];
+		}
+	}
 	return s;
 }
 function folded(s: State, e: ShipEvent): State {

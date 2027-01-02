@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { decide } from "./decision.ts";
 import { git, remoteOf, shaOf } from "./git.ts";
+import { place, type Reading } from "./targets.ts";
 import { type Command, type ExecIo, hexWords, runAt, wordOf } from "./run.ts";
 import { readState } from "./store.ts";
 
@@ -16,31 +18,35 @@ export const fetchTags = async (root: string): Promise<void> => { if (await remo
 /** `commit`: what runs there. `said`: the line that names none git knows. Neither: the read failed. */
 export interface Seen { commit?: string; said?: string }
 /**
- * What a read that ended well names: the running commit, by the first word of 7 to 40 hex digits that is one, or a whole id that not even a fetch brings. Else the line it printed: something runs there, and git does not know what. A date, or a part of an unknown id, is no commit.
+ * The first word of 7 to 40 hex digits that names a commit. A whole id ends the search even if git does not know it: a later id may only name what the running commit was built on.
  */
 export async function seenIn(root: string, dir: string, run: string, fetch = () => fetchTags(root)): Promise<Seen> {
-	const words = hexWords(dir, run), find = async () => { for (const w of words) { const sha = await shaOf(root, w); if (sha?.startsWith(w)) return { commit: sha, known: true }; if (w.length === 40) return { commit: w, known: false }; } return undefined; };
+	const words = hexWords(dir, run), find = async () => { for (const w of words) { const sha = await shaOf(root, w); if (sha?.startsWith(w)) return sha; if (w.length === 40) break; } return undefined; };
 	let is = await find();
-	if (words.length && !is?.known) (await fetch(), is = await find());
+	if (words.length && !is) (await fetch(), is = await find());
 	const line = wordOf(dir, run, false);
-	return is ? { commit: is.commit } : { said: `it names no commit${line ? `: ${line}` : ""}` };
+	return is ? { commit: is } : { said: `it names no commit${line ? `: ${line}` : ""}` };
 }
 
 /** `cli.mjs ship look --id <registry>/<run>`, inside the turn of a deploy or an undo, right before its command. It lets a deploy begin only while the target still says what it said when the deploy was decided, and his pause does not stand; else 75, and nothing ran. */
 export async function runShipLook(argv: string[], io: Pick<ExecIo, "stateDir" | "env" | "err">): Promise<number> {
 	const { dir, run } = runAt(argv, "look", io.stateDir) ?? {}, c = dir && run ? (JSON.parse(readFileSync(join(dir, "runs", run, "command.json"), "utf8")) as Command) : undefined;
 	if (!dir || !run || !c?.turn) return (io.err("usage: cli.mjs ship look --id REGISTRY/RUN   (a deploy inside its turn calls it; nobody else does)\n"), 2);
-	const at = join(dir, "runs", run), { saw, read, version } = c.turn, s = readState(dir), key = s.runs[run]?.of ?? "";
+	const at = join(dir, "runs", run), { read, version, saw } = c.turn, before = readState(dir), key = before.runs[run]?.of;
 	const not = (why: string) => (io.err(`sb: ${why}, so it does not start\n`), 75);
-	if (saw !== undefined && s.holds[key]?.by === "boss") return not(`${key} is paused`);
-	if (saw !== undefined && read) {
+	if (!key) return not("the run is unknown");
+	let answer: Reading | undefined;
+	if (read) {
 		const own = `${run}/look`, log = join(at, "look");
 		mkdirSync(log, { recursive: true, mode: 0o700 });
 		const out = openSync(join(log, "out.log"), "w", 0o600);
 		const { status } = (() => { try { return spawnSync("/bin/sh", ["-c", read], { cwd: c.cwd, env: { ...io.env, SHIP_VERSION: version, SHIP_PREVIOUS: "" }, stdio: ["ignore", out, out], timeout: READ_MS }); } finally { closeSync(out); } })();
-		const is: Seen = status === 0 ? await seenIn(s.root!, dir, own) : {};
-		if ((is.commit ?? is.said ?? "") !== saw) return not(`what runs on ${key} is no longer what was read before the wait`);
+		answer = status === 0 ? { ...await seenIn(before.root!, dir, own), failed: 0 } : { failed: status === 75 ? 0 : (saw?.failed ?? 0) + 1 };
 	}
+	const s = readState(dir), r = s.runs[run], x = place(s, key).tries;
+	if (!r || r.end || !x || (x.undo ?? x.run) !== run) return not("the run has ended");
+	const choice = await decide(s, key, answer, x.undo ? x : undefined, c.turn);
+	if (readState(dir).n !== s.n || (r.kind === "undo" ? choice.is !== "undo" || choice.head !== r.head : choice.is !== "deploy" || choice.next.commit !== r.head)) return not(`what runs on ${key} is no longer what was read before the wait, or the target is held`);
 	writeFileSync(join(at, BEGUN), "", { mode: 0o600 });
 	return 0;
 }

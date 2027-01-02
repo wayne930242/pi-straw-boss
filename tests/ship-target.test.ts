@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { ShipEvent } from "../src/ship/events.ts";
 import { releaseRecorded } from "../src/pool/releases.ts";
 import { parseSettings } from "../src/ship/settings.ts";
-import { BEGUN } from "../src/ship/seen.ts";
+import { BEGUN, runShipLook } from "../src/ship/seen.ts";
 import { runDir } from "../src/ship/store.ts";
 import { CLI, commit, git, HOUR, MIN, type Play, ShipWorld, type WorldOptions } from "./ship-world.ts";
 
@@ -130,6 +130,54 @@ test("a command that says not now is no failure: asked every 15 minutes, told af
 	assert.deepEqual([view().hold, at()], [undefined, commitOf("v1")]);
 });
 
+test("an undo reads after the build failed and holds for a hotfix instead of overwriting it", async () => {
+	await open({ test: T }); await ship();
+	const fix = hotfix("v1");
+	w.play = (c) => c === deployOf("test") && given() === "v2" ? (put("test", fix), { code: 1 }) : "real";
+	await ship();
+	assert.deepEqual([at(), view().hold?.why.is, runs("undo").length], [fix, "by-hand", 0]);
+	assert.ok(w.told.some((t) => t.text.includes(fix.slice(0, 7))));
+});
+
+test("an undo that says not now is told at once, retries, and reads again before each try", async () => {
+	await open({ test: T }); await ship();
+	w.play = (c) => c !== deployOf("test") ? "real" : given() === "v2" ? (put("test", w.ran.at(-1)!.head), { code: 1 }) : { code: 75, out: "locked\n" };
+	await ship();
+	assert.match(w.told[0]?.text ?? "", /v2.*locked|locked.*v2/);
+	await w.later(16 * MIN);
+	assert.deepEqual([runs("undo").length, w.told.length], [2, 1]);
+	const fix = hotfix("v1"); put("test", fix); w.play = () => "real";
+	await w.later(16 * MIN);
+	assert.deepEqual([at(), runs("undo").length, view().hold?.why.is], [fix, 2, "by-hand"]);
+});
+
+test("if a running deploy fails under his pause, he hears why nothing went back", async () => {
+	await open({ test: T }); await ship();
+	w.play = (c) => c === deployOf("test") ? "held" : "real";
+	await ship();
+	const reply = await w.call({ do: "hold", on: "test", role: "boss" });
+	assert.match((reply as { text: string }).text, /If v2 fails/);
+	put("test", commitOf("v2")); w.release(deployOf("test"), { code: 1 }); await w.settle();
+	assert.deepEqual([runs("undo").length, view().undoFrom], [0, "v2"]);
+	assert.match(w.told[0]?.text ?? "", /v2.*paused/);
+	const fix = hotfix("v1"); put("test", fix);
+	await go("test", "boss"); await w.settle();
+	assert.deepEqual([view().hold?.why.is, runs("undo").length, at()], ["by-hand", 0, fix]);
+});
+
+test("a pause stops an undo, names the failed version in the reply and list, and go reads again", async () => {
+	await open({ test: T }); await ship();
+	w.play = (c) => c !== deployOf("test") ? "real" : given() === "v2" ? (put("test", w.ran.at(-1)!.head), { code: 1 }) : { code: 75 };
+	await ship();
+	const hold = await w.call({ do: "hold", on: "test", role: "boss" });
+	w.play = () => "real"; await w.later(16 * MIN);
+	assert.deepEqual([runs("undo").length, at()], [1, commitOf("v2")]);
+	for (const r of [hold, await w.call({ do: "list" })]) assert.match((r as { text: string }).text, /v2 .*failed.*not.*back/i);
+	const n = runs("readback").length;
+	await go("test", "boss"); await w.settle();
+	assert.deepEqual([runs("readback").length - n, of("failed")[0]?.undone, at()], [2, "v1", commitOf("v1")]);
+});
+
 test("a failed deploy goes back to what ran, and only a version merged afterwards is tried", async () => {
 	await open({ test: T });
 	await ship();
@@ -187,7 +235,7 @@ test("a read that fails, prints a date, a tag's name or half an unknown id prove
 	await ship();
 	for (let i = 0; i < 65; i++) await w.later(20 * SEC);
 	assert.deepEqual([w.state.entries[w.state.versions[1]!.entries[0]!]!.over, of("running").filter((e) => e.version !== "v1").length], [undefined, 0], "never live");
-	assert.equal(view().hold?.why.is, "undo", "nor is the way back proven");
+	assert.deepEqual([view().hold?.why.is, runs("undo").length], ["lacks", 0], "nothing goes over words without go, not even the way back");
 });
 
 test("an undo that never took hold stops the target, and a broken version that still answers is not live", async () => {
@@ -321,7 +369,7 @@ test("a deploy with a stable cut that broke off and came through stands for its 
 	assert.deepEqual([view().hold, view().now?.version], [undefined, "v3"]);
 });
 
-test("a hotfix that was not merged back holds, go is refused, and after the merge back it goes on", async () => {
+test("a hotfix that was not merged back holds again after go, and after the merge back it goes on", async () => {
 	await open({ test: T });
 	await ship();
 	git(w.root, "checkout", "-q", "-b", "hotfix", commitOf("v1"));
@@ -331,8 +379,10 @@ test("a hotfix that was not merged back holds, go is refused, and after the merg
 	await w.later(2 * MIN); // what was read within the last minute still counts
 	await ship();
 	assert.deepEqual([at(), view().hold?.why.is, view().now?.foreign, entry(1).state], [fix, "by-hand", true, "live"]);
-	const no = await go();
-	assert.ok(!no.ok && no.error.includes(fix.slice(0, 7)) && /ship that/.test(no.error), JSON.stringify(no));
+	const reads = runs("readback").length;
+	assert.ok((await go()).ok);
+	await w.settle();
+	assert.deepEqual([runs("readback").length, view().hold?.why.is, at()], [reads + 1, "by-hand", fix]);
 	const { dir } = w.branch("fix/back", { "back.txt": "1\n" });
 	git(dir, "merge", "-q", "-m", "back", fix);
 	await w.review(dir);
@@ -344,14 +394,19 @@ test("a hotfix that was not merged back holds, go is refused, and after the merg
 	assert.equal(at(), commitOf("v3"));
 });
 
-test("a commit git does not know is not overwritten either", async () => {
+test("go reads anew even after a hotfix and two lost reads", async () => {
 	await open({ test: T });
-	put("test", "c".repeat(40));
-	await ship();
-	assert.deepEqual([at(), view().hold?.why.is, deploys()], ["c".repeat(40), "by-hand", []]);
+	await ship(); put("test", hotfix("v1")); await ship();
+	w.play = (c) => c === readOf("test") ? "lost" : "real";
+	await w.later(16 * MIN);
+	put("test", commitOf("v2")); w.play = () => "real";
+	const reply = await go();
+	assert.ok(reply.ok, JSON.stringify(reply));
+	await w.settle();
+	assert.deepEqual([view().hold, entry(2).state, deploys()], [undefined, "live", ["v1"]]);
 });
 
-for (const [what, said] of [["a short id", "abcdef1"], ["a version", "1.4.1-hotfix"], ["nothing", ""]] as const) test(`a read that ends well and prints ${what} git does not know holds the target, and go lets that go`, async () => {
+for (const [what, said] of [["a whole id", "c".repeat(40)], ["a short id", "abcdef1"], ["a version", "1.4.1-hotfix"], ["nothing", ""]] as const) test(`a read that ends well and prints ${what} git does not know holds the target, and go lets that go`, async () => {
 	await open({ test: T });
 	await ship();
 	put("test", said);
@@ -364,10 +419,10 @@ for (const [what, said] of [["a short id", "abcdef1"], ["a version", "1.4.1-hotf
 	await w.later(2 * MIN);
 	assert.ok((await go()).ok);
 	await w.settle();
-	assert.deepEqual([at(), view().hold?.why.raw], ["2.0.0-other", "it names no commit: 2.0.0-other"], "the go was for what was printed then");
-	await go();
-	await w.settle();
-	assert.equal(at(), commitOf("v2"));
+	assert.deepEqual([at(), view().hold, deploys()], [commitOf("v2"), undefined, ["v1", "v2"]], "one go even when the words change");
+	assert.equal(w.ran.findLast((r) => r.command === deployOf("test"))!.env.SHIP_PREVIOUS, "");
+	put("test", said); await ship();
+	assert.equal(view().hold?.why.is, "lacks", "the next deploy needs its own go");
 });
 
 test("a whole id git does not know counts before a known one that comes after it", async () => {
@@ -375,7 +430,8 @@ test("a whole id git does not know counts before a known one that comes after it
 	await ship();
 	put("test", `running ${"c".repeat(40)} based on ${commitOf("v1")}`);
 	await ship();
-	assert.deepEqual([view().now?.commit, view().hold?.why.is, deploys()], ["c".repeat(40), "by-hand", ["v1"]]);
+	assert.deepEqual([view().hold?.why.is, deploys()], ["lacks", ["v1"]]);
+	assert.match(view().hold!.why.raw!, /cccccccc/);
 });
 
 /** A commit on top of a version that nobody merged back. */
@@ -385,6 +441,35 @@ function hotfix(on: string): string {
 	git(w.root, "checkout", "-q", "main");
 	return fix;
 }
+
+test("a hold for words is no go when its target leaves the settings and comes back", async () => {
+	await open({ test: T });
+	await ship(); put("test", "1.4.1-hotfix"); await ship();
+	for (const targets of [{}, { test: T }]) { w.push({ ".straw-boss/ship.json": JSON.stringify({ gate: ["true"], targets }) }); await ship(); }
+	assert.deepEqual([at(), view().hold?.why.is, of("go").length], ["1.4.1-hotfix", "lacks", 0]);
+});
+
+test("one go after a failed undo lets the deploy go over words, with no invented previous commit", async () => {
+	await open({ test: T });
+	await ship(); failing(["v1", "v2"]); await ship(); await endDeployer("blame");
+	put("test", "unidentified"); await w.later(16 * MIN);
+	w.play = () => "real"; await go(); await w.settle();
+	assert.deepEqual([deploys(), w.ran.findLast((r) => r.command === deployOf("test"))!.env.SHIP_PREVIOUS], [["v1", "v2", "v1", "v2"], ""]);
+});
+
+for (const how of ["lost", "ok"] as const) test(`a hotfix made after a deploy ended (${how}) is not its stable cut`, async () => {
+	await open({ test: T });
+	await ship();
+	let fix = "";
+	w.play = (c) => {
+		if (c !== deployOf("test") || given() !== "v2") return "real";
+		const { head, cwd } = w.ran.at(-1)!;
+		fix = execFileSync("git", ["commit-tree", `${head}^{tree}`, "-p", head, "-m", "later"], { cwd, encoding: "utf8", env: { ...process.env, GIT_COMMITTER_DATE: new Date(w.now + MIN).toISOString() } }).trim();
+		put("test", fix); return how === "lost" ? "lost" : { code: 0 };
+	};
+	await ship(); await ship();
+	assert.deepEqual([view().now?.foreign, view().hold?.why.is, at()], [true, "by-hand", fix]);
+});
 
 test("one failed read starts no deploy: a hotfix that restarts just then stays; a target that is down takes its repair", async () => {
 	await open({ test: T });
@@ -424,8 +509,9 @@ test("a version that lacks what runs there is held too where the base was reset"
 	git(w.root, "fetch", "-q");
 	await ship();
 	assert.deepEqual([at(), view().hold?.why, entry(2).state], [commitOf("v2"), { is: "lacks", raw: "v2" }, "live"]);
-	const no = await go();
-	assert.ok(!no.ok && no.error.includes(commitOf("v2").slice(0, 7)), JSON.stringify(no));
+	assert.ok((await go()).ok);
+	await w.settle();
+	assert.equal(view().hold?.why.is, "lacks");
 	const { dir } = w.branch("fix/again", { "again.txt": "1\n" });
 	git(dir, "merge", "-q", "-m", "back", commitOf("v2"));
 	await w.review(dir);
@@ -434,6 +520,27 @@ test("a version that lacks what runs there is held too where the base was reset"
 	await go();
 	await w.settle();
 	assert.deepEqual([at(), deploys()], [commitOf("v4"), ["v1", "v2", "v4"]]);
+});
+
+const reset = () => { git(w.origin, "update-ref", "refs/heads/main", commitOf("v1")); git(w.root, "fetch", "-q"); };
+
+test("after a reset, only the waiting version that contains what runs there may go", async () => {
+	await open({ test: T });
+	await ship(); await ship();
+	await press({ act: "hold", on: "test" });
+	await ship(); reset(); await ship();
+	await go("test", "boss"); await w.settle();
+	assert.deepEqual([deploys(), view().hold?.why.is], [["v1", "v2", "v3"], "lacks"]);
+});
+
+test("after a reset, a missing version is not live, also after an unread deploy", async () => {
+	await open({ test: T, mirror: { deploy: T.deploy, after: "test" } });
+	await ship(); failing(["v2"]);
+	await w.entry("fix/APP-12", { "two.txt": "x\n" }); await w.settle();
+	await endDeployer("blame"); reset(); await ship();
+	const two = w.ship.views()[0]!.versions.find((v) => v.id === "v2")!;
+	assert.deepEqual([entry(2).state, two.live, two.inside, w.told.some((m) => /#2 .*is live/.test(m.text))], ["merged", [], undefined, false]);
+	assert.deepEqual([view("mirror").now?.version, w.state.targets!.mirror!.missing], ["v3", ["v2"]]);
 });
 
 test("one moved back by hand holds; go puts the newest there again", async () => {
@@ -481,6 +588,13 @@ test("after an alone version the lane merges nothing until CI's target runs it",
 	assert.equal(w.state.versions.length, 2);
 });
 
+test("without a read there is no way to check an undo", async () => {
+	await open({ test: { deploy: T.deploy } });
+	await ship(); failing(["v2"]); await ship();
+	assert.deepEqual([runs("undo").length, view().hold?.why.is], [0, "undo"]);
+	assert.match(w.told[0]?.text ?? "", /no read/);
+});
+
 test("without `read` the exit counts, and the target says so", async () => {
 	await open({ test: { deploy: T.deploy } });
 	await ship();
@@ -525,6 +639,35 @@ async function lined(play: (command: string) => Play): Promise<void> {
 	mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
 }
 const isTurn = (c: string) => c.includes(" turn run "), turns = (kind: string) => w.ran.filter((r) => isTurn(r.command) && w.state.runs[r.run]?.kind === kind);
+
+const look = async (run: string) => runShipLook(["look", "--id", `${basename(w.home)}/${run}`], { stateDir: w.stateDir, env: { PATH: process.env.PATH, HOME: w.dir }, err: () => {} });
+for (const kind of ["deploy", "undo"]) test(`his pause stops ${kind} in its turn even with the server away`, async () => {
+	await open({ test: T }); await ship();
+	mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
+	w.play = (c) => isTurn(c) ? "held" : "real";
+	await ship();
+	if (kind === "undo") {
+		assert.equal(await look(runs("deploy").at(-1)!.run), 0);
+		w.release(w.running[0]!, { code: 1 }); await w.settle();
+	}
+	const run = runs(kind).at(-1)!.run;
+	w.ship.close();
+	appendFileSync(join(w.home, "events.jsonl"), `${JSON.stringify({ v: 1, n: w.state.n + 1, at: w.now, by: "boss", ev: "hold", on: "test", why: { is: "hold" } })}\n`);
+	assert.deepEqual([await look(run), existsSync(join(runDir(w.home, run), BEGUN))], [75, false]);
+});
+
+test("an undo in its turn reads again and stops for a hotfix", async () => {
+	await open({ test: T }); await ship();
+	mkdirSync(join(w.stateDir, "locks", "lines", "test"), { recursive: true });
+	w.play = (c) => isTurn(c) ? "held" : "real";
+	await ship();
+	assert.equal(await look(runs("deploy").at(-1)!.run), 0);
+	put("test", commitOf("v2")); w.release(w.running[0]!, { code: 1 }); await w.settle();
+	const run = runs("undo")[0]!.run, fix = hotfix("v1"); put("test", fix);
+	assert.deepEqual([await look(run), existsSync(join(runDir(w.home, run), BEGUN))], [75, false]);
+	w.release(w.running[0]!, { code: 75 }); await w.settle();
+	assert.deepEqual([view().hold?.why.is, at()], ["by-hand", fix]);
+});
 
 test("a turn that never came is no failed deploy: nothing is undone, and sb asks again in 15 minutes", async () => {
 	await lined((c) => (isTurn(c) ? { code: 143, out: "sb: stopped while waiting for test\n" } : "real"));
@@ -583,14 +726,14 @@ for (const [name, bad, first] of [["deploy", false, 0], ["deploy", false, 1], ["
 		w.close();
 	}
 });
-/** One command at a time, and a read before each that is not the undo of the one before. */
+/** One command at a time, and a read before each, in both directions. */
 function alternate(where: string): void {
 	let open: string | undefined, read = false;
 	for (const e of w.events) {
 		if (e.ev === "run" && ["deploy", "undo", "readback"].includes(e.kind)) {
 			assert.equal(open, undefined, `two at once, ${where}`);
 			open = e.run;
-			if (e.kind === "deploy") assert.ok(read, `a deploy without a read before it, ${where}`);
+			if (e.kind !== "readback") assert.ok(read, `a ${e.kind} without a read before it, ${where}`);
 			if (e.kind !== "readback") read = false;
 		}
 		if (e.ev === "end" && e.run === open) { open = undefined; if (w.state.runs[e.run]?.kind === "readback" || runs("readback").some((r) => r.run === e.run)) read ||= e.result === "ok" || e.result === "red"; }

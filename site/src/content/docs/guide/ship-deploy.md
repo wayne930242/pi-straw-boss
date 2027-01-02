@@ -52,13 +52,13 @@ The command runs with `sh -c` in a clean worktree of the version, which starts w
 | --- | --- |
 | `SHIP_COMMIT` | the commit to put there |
 | `SHIP_VERSION` | its version, such as `v41`; empty when sb goes back to a commit that is no version of its own |
-| `SHIP_PREVIOUS` | the commit that runs there now |
+| `SHIP_PREVIOUS` | the previous commit, empty if the target answered without naming a known commit |
 | `SHIP_TARGET`, `SHIP_REPO` | the names of the target and the repository |
 | `SHIP_ROOT` | a clean worktree of the repository above, if this one is a submodule; else the command's own folder |
 | `SHIP_CLI` | sb's own `cli.mjs` |
 
 - **It has to be safe to repeat.** sb runs the same command with the older version to go back.
-- **Exit 75 means "not now"**: closed hours, or a lock that somebody holds. sb asks again every 15 minutes, shows the command's last line, and tells somebody after a day.
+- **Exit 75 means "not now"**: closed hours, or a lock that somebody holds. sb asks again every 15 minutes and shows the command's last line. It tells the lead or tower after a day for a deploy, at once for an undo.
 - **Any other code but 0 is a failure.** A deploy that takes over an hour is stopped and counts as failed.
 - **A machine that other work uses too** can have a line of its own (`/boss line`). If the line has the target's name, the deploy waits for its turn there, and sb reads the target once more when the turn comes.
 - **A deploy over ssh needs a lock on the other side.** When the connection drops, the command here has ended and sb starts to go back, while the script on the server may still run. Have that script hold a lock on the target, or use `ssh -tt`, so that it ends with the connection.
@@ -68,9 +68,11 @@ The command runs with `sh -c` in a clean worktree of the version, which starts w
 `read` says what runs there, and nothing else counts as proof.
 It exits with 0 only when the target is healthy, and prints the running commit in 7 to 40 hex digits.
 sb takes the first such word that names a commit of the repository.
+A full 40-digit id ends the search, even when git does not know it.
 A date, a version number or a page that merely answers proves nothing.
 If `read` exits with 0 and names no commit that git knows, something unknown runs there: sb deploys nothing over it, holds the target and quotes what was printed.
-After you have looked, Go on lets the next version take its place.
+After you have looked, Go on lets the next deploy or undo take its place once, even if the program prints a different uptime each time.
+If a new read names a known commit, that permission ends and sb checks the commit instead.
 So for a program that cannot name its commit yet, expect that question before the first deploy.
 
 The simplest way is to write the commit into the build and print it from the running program:
@@ -90,12 +92,16 @@ Before a deploy, one that fails is made again 20 seconds later, as the program m
 After a deploy sb asks every 20 seconds, for at most ten minutes; otherwise it asks every 15 minutes.
 
 A version counts as live when the running commit contains it.
-So when sb skips to the newest version, the ones before it are live with it.
-The same holds for a release commit that `deploy` makes on top of the version, as long as it makes that commit once and uses it again the next time.
+If you reset the base, a version missing from the new history does not count as live.
+Before each deploy, sb checks that the version it picked contains what runs there.
+A release commit made on top of the version can stand for it if its committer date is no later than the end of `deploy`.
+Make it once and reuse it. A later hotfix is a change of its own.
 
 ## When a deploy fails
 
-1. sb runs `deploy` with what ran there before, and reads until exactly that commit answers.
+1. Before every attempt to go back, sb reads the target after the last command has ended, and again when its turn comes.
+   If the commit is neither the failed one nor what ran before, sb stops and tells the lead or tower instead of overwriting it.
+   Otherwise sb runs `deploy` with the previous good version and reads until exactly that commit answers.
 2. It opens an agent that reads the log and decides: try once more, name the change at fault, or hold the target.
 3. The owner of the change at fault hears of it. The next version that is merged is tried.
 
@@ -105,7 +111,7 @@ A version whose deploy failed is never called live, even if it still answers, un
 Merging goes on meanwhile. sb holds the target, and tells the project's lead or the tower, when:
 
 - two versions in a row fail,
-- going back fails too, or nothing is known to go back to,
+- going back fails too, there is no `read` command to check an undo, or nothing is known to go back to,
 - the version was shipped with `alone`, since nothing undoes it,
 - somebody put an older version there by hand,
 - what runs there is missing from the newer versions, such as a hotfix that was not merged back, or a version that was taken off the base again,
@@ -114,8 +120,11 @@ Merging goes on meanwhile. sb holds the target, and tells the project's lead or 
 - git fails for that target for half an hour. sb tries on, and goes on by itself once it works.
 
 After a repair, `ship` with `go` and the target's name tries the newest version again; you can press Go on, or type `/boss ship go test`.
-For a hotfix, merge it back and ship that first.
-`/boss ship hold test` pauses a target, with `until 14:00` or `until 2h` if you like. A deploy that runs ends first; one that still waits in a line leaves it.
+sb reads again. If no version contains a hotfix that still runs there, the target stops again: merge the fix back and ship it first.
+`/boss ship hold test` pauses a target, with `until 14:00` or `until 2h` if you like.
+A deploy or undo already running finishes. One still waiting in a line leaves it.
+If a version failed and has not been rolled back, the reply and the list name it.
+Go on resumes the undo after a fresh read.
 After `/boss ship off`, what is merged still goes to its targets. Hold each target you want to stop.
 
 ## When CI deploys
