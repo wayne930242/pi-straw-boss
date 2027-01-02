@@ -18,6 +18,7 @@ import { closedTabs, noteClosed } from '../src/selfwrap.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { headTool, type HeadHost } from '../src/server/headtools.ts';
 import { createControl } from '../src/control.ts';
+import { addState, emptyCar } from '../src/train/cars.ts';
 import { BOSS, BY_HAND, byHisHand, DAY, HOUR, type Parked, returnedAt } from '../src/waitparking.ts';
 import { until, World } from './fakes.ts';
 
@@ -109,6 +110,20 @@ test('a look shows the last answer, the todos, the waits by name and the file, a
 	assert.deepEqual(look.waits, ['todo:0badf00d#4 «Merge the API» of api owner', `todo:t_${'b'.repeat(10)} «Merge the API» of api owner`, 'ticket:MP-1']);
 	assert.equal(readFileSync(recordPath(w.dir, file), 'utf8'), role); assert.equal(readFileSync(file, 'utf8'), said); assert.deepEqual(readLedger(w.dir, file).missed, []);
 	assert.equal(lookAway(w.dir, 'main 1', at)!.session, id, 'the head and the boss see every workspace'); assert.throws(() => lookAway(w.dir, 'main 1', at, 'wB'), /belongs to workspace wA/);
+});
+
+test('a row says what it waits for and by when at the latest: a todo of a paused main by its subject, a car by its tickets, what nothing here names by the todo that waits on it', () => {
+	const w = store(), held = w.park(1), uid = `t_${'c'.repeat(10)}`, head = 'abcdef01'.padEnd(40, '0'), by = { role: 'main' as const, name: 'i', session: 's', workspace: 'w' };
+	const list = (file: string, id: string, cwd: string, tasks: object[]) => writeFileSync(file, line({ type: 'session', id, cwd }) + line({ type: 'custom', id: 'e1', parentId: null, customType: 'todo/v1', data: { v: 1, tasks, nextId: 9 } }));
+	list(held.file, held.id, held.cwd, [{ id: 4, uid, subject: 'Save format 2', status: 'pending', metadata: { waitsOn: 'timer', until: '2030-01-01T00:00:00Z' } }]);
+	const cars = join(w.dir, 'trainboard', 'demo', 'cars'); mkdirSync(cars, { recursive: true });
+	writeFileSync(join(cars, `api-${head.slice(0, 12)}.json`), JSON.stringify(addState(emptyCar({ project: 'demo', app: 'api', tickets: ['APP-12'], branch: 'fix/save', head, coordinator: 's' }), { state: 'received', at: '2027-01-01T00:00:00Z', by, fields: { train: '2027-01-01-a', departs: 'next' } } as never)));
+	const links = [`todo:${uid}`, 'car:abcdef01', 'car:1234567', 'train:2027-01-01-a'], mine = w.park(2, { links, why: 'Convert the old files (+1)' });
+	list(mine.file, mine.id, mine.cwd, [{ id: 1, subject: 'Convert the old files', status: 'pending', metadata: { waitsOn: `todo:${uid}` } }, { id: 2, subject: 'Publish the tool', status: 'pending', metadata: { waitsOn: 'car:abcdef01 car:1234567 train:2027-01-01-a' } }]);
+	const on = ['Save format 2', 'APP-12', 'Publish the tool', 'train 2027-01-01-a'], until = at + 2 * HOUR + 120_000, row = awayOf(w.dir, at).rows.find(r => r.session === mine.id)!;
+	assert.deepEqual(row.condition, { by: 'work', until, on });
+	assert.match(awayText(w.dir, at, new Set()), new RegExp(`main 2 · api · Convert the old files \\(\\+1\\) · waits for «Save format 2», «APP-12», «Publish the tool» and 1 more · at the latest ${shortTime(until, at)}\n`));
+	const look = lookAway(w.dir, 'main 2', at)!; assert.deepEqual(look.waitsFor, links.map((link, i) => ({ link, name: on[i] }))); assert.deepEqual(look.waits.slice(0, 2), [`todo:${uid} «Save format 2» of main 1`, 'car:abcdef01 (APP-12)']);
 });
 
 test('board_read: counts by default, the list for a project or a name, a look for a name in the reader’s own workspace only', async () => {

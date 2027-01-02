@@ -183,6 +183,11 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 		}
 		if (!p.failed) {
 			try {
+				if (await mistaken(p)) {
+					const back = edit(x => x.wake === p.wake ? { ...x, wake: undefined, wakeAt: undefined, ends: undefined, advice: undefined, unmet: undefined, red: undefined, critical: undefined } : x);
+					if (!back) continue;
+					p = back;
+				}
 				const header = sessionHeader(file);
 				if (r.verdict.state === 'invalid' || p.session !== session || !header || header.id !== session || p.check && header.cwd !== p.check.cwd) throw new Error(`session file: ${r.verdict.reason}`);
 				const now = d.now();
@@ -229,6 +234,13 @@ export async function checkParked(d: Dependencies, rows: DeadRow[], due: DeadRow
 			}
 		}
 		announce(p);
+	}
+	/** Up to 0.212.0 a todo that is open on a paused list could be read as come back, by an older car of it. A wake for that alone, which still waits for room, is none. */
+	async function mistaken(p: Parked) {
+		const links = p.ends?.map(e => /^(todo:\S+) returned$/.exec(e)?.[1]);
+		if (!links?.length || p.hand || p.pressed || !p.wake?.startsWith(`${links[0]}:`)) return false;
+		for (const link of links) if (!link || (await (resolve ??= parkResolver(dir, d.now(), host!.cars?.() ?? [], host!.todoFate))(link)).state !== 'open') return false;
+		return true;
 	}
 	/** His pause stands, or has just ended: what would have opened it is noted and opens nothing, no check runs, and the first look that finds no pi says so. What cannot be read is named and holds nothing up. */
 	async function underHis({ file, session, record }: DeadRow, p: Parked, since: number) {

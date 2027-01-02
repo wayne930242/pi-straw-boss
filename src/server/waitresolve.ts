@@ -114,8 +114,8 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	// Only a move verified against the source ledger owns its UID. A returned copy can still be in a cap's closed list.
 	const moved = new Map<string, Item>();
 	// A todo handed over with its cars ends at the landing, when the session that had it may be long gone and its list with it. While that list lives, it says what came back (it opens the todo again).
-	const handed = (ref: string): Fact => {
-		const at = todoFate?.(ref), where = at?.where;
+	const handed = (at: ReturnType<TodoFate>): Fact => {
+		const where = at?.where;
 		if (where?.is === 'landed') return LANDED;
 		if (where?.is === 'rides' || where?.is === 'waits') return {state:'open',knownOpen:true};
 		return where?.is === 'back' && !caps.some(c => c.session === at!.holder) ? { state: 'returned', detail: `: ${clean(backWord(where))}` } : OPEN;
@@ -127,11 +127,13 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	};
 	const ofItem = (it: Item): Fact => it.state === 'done' ? LANDED : it.state === 'dropped' ? dropped(`item:${it.id}`) : { state: 'open', knownOpen: true };
 	/** What became of a todo that no live main has open: the cars that carry it, then the pool item it went to or was the copy of, and the lists themselves. A live main's file gives only hints (`gone`: it saw the deletion). Its list
-	 * was cleared after the work, or the copy went back to the pool, and only the list and the pool say so. Every reader of a `todo:` link asks here. */
+	 * was cleared after the work, or the copy went back to the pool, and only the list and the pool say so. A main sb put away has no such file either, but its list stands: open there, a todo that came back or landed once before is open.
+	 * Only a landing since the pause is news to it. Every reader of a `todo:` link asks here. */
 	const became = async (ref: string, gone: boolean): Promise<Fact> => {
-		const known = handed(ref), item = moved.get(ref);
-		if (known.state !== 'open' || known.knownOpen) return known;
+		const fate = todoFate?.(ref), known = handed(fate), item = moved.get(ref);
+		if (known.knownOpen) return known;
 		const s = await seek?.(ref);
+		if (known.state !== 'open') return typeof s === 'object' && s.paused !== undefined && (known.state === 'returned' || fate!.where!.at <= s.paused) ? { state: 'open', knownOpen: true, owners: [s.session] } : known;
 		if (s && typeof s === 'object') {
 			if (s.state === 'completed') return LANDED;
 			if (s.state === 'deleted' && !item) {

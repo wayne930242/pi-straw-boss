@@ -14,8 +14,10 @@ import type { DeadRow } from '../src/revive.ts';
 import { changePark, loadRecord, parkRole, recordPath, rolesDir, wakeParked } from '../src/roles.ts';
 import { createDeadWatch, type DeadWatchDeps } from '../src/server/deadwatch.ts';
 import { createPoolWatch } from '../src/server/poolwatch.ts';
+import type { TodoFate } from '../src/server/waitresolve.ts';
 import { emptyCar } from '../src/train/cars.ts';
 import { BOSS, BY_HAND, type Parked } from '../src/waitparking.ts';
+import { whereAt } from './where.ts';
 import { DAY, HOUR, MIN, owner, type Row, U, W, waiter } from './wait-rig.ts';
 
 // A main sb put away and the links it waits on (docs/specs/2026-12-29-wait-links.md, section 7): the sweep that wakes parked mains (deadwatch.ts, parkwatch.ts) and the look at waits (poolwatch.ts, waitwatch.ts), both real, on one state folder.
@@ -26,7 +28,7 @@ function rig(order: 'sweep first' | 'look first' = 'sweep first') {
 	const dir = mkdtempSync(join(tmpdir(), 'away-links-')), root = join(dir, 'sessions'), clock = { now: Date.now() }, live = new Set([lead]);
 	mkdirSync(root); mkdirSync(rolesDir(dir), { recursive: true });
 	const told: { to: string; text: string }[] = [], opened: string[] = [], cars = [emptyCar({ project: 'demo', app: 'api', tickets: ['EX-1'], branch: 'topic', head: 'abcdef01'.padEnd(40, '0'), coordinator: lead })];
-	const caps = new Map<string, MainCap>(), files = new Map<string, { file: string; tasks: Row[] }>(), data: { red: boolean; lead?: string } = { red: false };
+	const caps = new Map<string, MainCap>(), files = new Map<string, { file: string; tasks: Row[] }>(), data: { red: boolean; lead?: string; fate?: TodoFate } = { red: false }, todoFate: TodoFate = (ref) => data.fate?.(ref);
 	const index = (session: string, prior?: MainCap['waits']) => {
 		const cap: MainCap = { v: 1, session, updated: clock.now, open: 1, doing: [], ready: [], ...waitIndexer([], prior)({ tasks: files.get(session)!.tasks }, clock.now) };
 		caps.set(session, cap); writeCap(capDir(join(dir, 'board')), cap);
@@ -50,13 +52,13 @@ function rig(order: 'sweep first' | 'look first' = 'sweep first') {
 	const tell = async (to: string, text: string) => (told.push({ to, text }), true);
 	const dead = createDeadWatch({ stateDir: dir, root, now: () => clock.now, run: async () => JSON.stringify({ result: { panes: [] } }), sessions: async () => [...live].map((id) => ({ id, name: id })), recovering: () => false,
 		workspaces: async () => [{ workspace: 'wA', checkout: dir }], notice: (_ws: string, text: string) => !!told.push({ to: 'tower', text }), log(event: string, f: { why?: string }) { if (event === 'dead-sweep-failed') assert.fail(f.why); },
-		parking: { red: () => data.red, answered: () => false, cars: () => cars, 
+		parking: { red: () => data.red, answered: () => false, cars: () => cars, todoFate,
 			/** As reviver.ts does: the session joins, then takes its welcome. */
 			revive: async (_ws: string, { session }: ReviveRequest) => {
 				const record = loadRecord(recordOf(session!))!; opened.push(session!); live.add(session!); index(session!, readWaitIndex({ waits: record.park?.waits }).waits);
 				await deliverPark(dir, { file: record.file, session, record } as unknown as DeadRow, async (to, text) => (told.push({ to, text }), { status: 'sent' }), () => clock.now);
 			} } } as unknown as DeadWatchDeps);
-	const watch = createPoolWatch({ stateDir: dir, now: () => clock.now, log: (event: string, f: object) => { if (/error|trouble|not$/.test(event)) assert.fail(`${event} ${JSON.stringify(f)}`); }, live: () => live, tell, tellTower: async () => false, tellHead: async () => false, cwdOf: (s: string) => (live.has(s) ? dir : undefined), waitCars: () => cars,
+	const watch = createPoolWatch({ stateDir: dir, now: () => clock.now, log: (event: string, f: object) => { if (/error|trouble|not$/.test(event)) assert.fail(`${event} ${JSON.stringify(f)}`); }, live: () => live, tell, tellTower: async () => false, tellHead: async () => false, cwdOf: (s: string) => (live.has(s) ? dir : undefined), waitCars: () => cars, todoFate,
 		waitDelivery: async () => ({ live, tell, lead: async () => data.lead, tower: async (_ws: string | undefined, text: string) => tell('tower', text) }) } as never);
 	const sweep = () => dead.sweep(), look = () => watch.tick([], [...caps.values()], undefined, devicePool(dir));
 	return {
@@ -253,4 +255,43 @@ test('a date that is reached wakes the parked main, and it is not told of the sa
 	const r = rig(); r.main(waiter, [waits('timer', { until: r.iso(3 * HOUR) }), waits('car:abcdef01', { until: r.iso(3 * HOUR) }, 700, 't_bcdefghijk')]); await r.minute(); r.park(waiter);
 	await r.minute(3 * HOUR); await r.minutes(5);
 	assert.deepEqual(r.opened, [waiter]); assert.equal(r.said().length, 1, r.said().join('\n---\n')); assert.match(r.said()[0]!, /deadline arrived[^]*A date is no answer/); parkedNotLive(r);
+});
+
+/** What the car book says of a todo whose car ended at `at`. */
+const ended = (ref: string, holder: string, is: 'back' | 'landed', at: number): TodoFate => (asked) => (asked === ref ? { holder, where: whereAt(is, new Date(at).toISOString()) } : undefined);
+const V = 't_bcdefghijk';
+
+test('a paused main is not woken by the older car of its own open todo, also when the pause was written with a link to it; what that todo waits for wakes it', async () => {
+	for (const is of ['back', 'landed'] as const) for (const inner of [`todo:${V}`, `todo:${waiter.slice(0, 8)}#5`]) {
+		const r = rig(); r.data.fate = ended(inner.slice(5), waiter, is, r.clock.now - 5 * HOUR);
+		r.main(waiter, [waits(inner), waits('car:abcdef01', {}, 5, V)]); await r.minute(); r.park(waiter); assert.ok(r.record()?.links.includes(inner), 'as sb 0.212.0 wrote it'); await r.minutes(5);
+		assert.deepEqual([r.opened, r.said()], [[], []], `${is} ${inner}`);
+		r.landed(); await r.minutes(3); assert.deepEqual(r.opened, [waiter]); assert.match(r.said()[0]!, /car:abcdef01 .*landed/); assert.doesNotMatch(r.said()[0]!, /returned/);
+	}
+});
+
+test('a wake that an older sb asked for over such a link, and that still waits for room, is taken back; one with another cause stays', async () => {
+	const end = `todo:${V}: returned: gate red (branch fix, head aaaaaaaaaaaa)`;
+	for (const [wake, opened] of [[end, []], [`A message arrived. ${end}`, [waiter]]] as const) {
+		const r = rig(); r.data.fate = ended(V, waiter, 'back', r.clock.now - 5 * HOUR);
+		r.main(waiter, [waits(`todo:${V}`), waits('car:abcdef01', {}, 5, V)]); await r.minute();
+		r.park(waiter, { wake, wakeAt: r.clock.now, red: true, unmet: true, ends: [`todo:${V} returned`], advice: 'x' }); await r.minutes(3);
+		assert.deepEqual(r.opened, opened, wake); if (!opened.length) assert.deepEqual([r.record()?.wake, r.record()?.red, r.record()?.unmet, awayOf(r.dir, r.clock.now).needs], [undefined, undefined, undefined, []]);
+	}
+});
+
+test('a todo of a paused main is open for those that wait on it, whatever became of its older car', async () => {
+	for (const is of ['back', 'landed'] as const) for (const asleep of [true, false]) {
+		const r = rig(); r.data.fate = ended(U, owner, is, r.clock.now - 5 * HOUR);
+		r.main(owner, [waits('car:abcdef01', {}, 1, U)]); r.main(waiter, [waits(`todo:${V}`, {}, 30), waits(`todo:${U}`, {}, 5, V)]); await r.minute(); r.park(owner); if (asleep) r.park(waiter); await r.minutes(5);
+		assert.deepEqual([r.opened, r.said()], [[], []], `${is}, waiter paused: ${asleep}`);
+	}
+});
+
+test('a todo that came back while its main was paused, and is not open again there, still wakes it; a landing since the pause is a landing', async () => {
+	const handed: Row = { id: 1, uid: U, status: 'completed', handedOver: { to: 'car:bcdef012', at: '2026-12-30T00:00:00Z' } };
+	const r = rig(); r.main(waiter, [handed, waits(`todo:${U}`)]); await r.minute(); r.park(waiter); r.data.fate = ended(U, waiter, 'back', r.clock.now + 30_000); await r.minutes(3);
+	assert.deepEqual(r.opened, [waiter]); assert.match(r.said()[0]!, new RegExp(`todo:${U}: returned: gate red`));
+	const s = rig(); s.main(owner, [waits('timer', { until: s.iso(20 * HOUR) }, 1, U)]); s.main(waiter, [waits(`todo:${U}`)]); await s.minute(); s.park(owner); s.park(waiter); s.data.fate = ended(U, owner, 'landed', s.clock.now + 30_000); await s.minutes(3);
+	assert.deepEqual(s.opened, [waiter]); assert.match(s.said()[0]!, new RegExp(`todo:${U}: landed`));
 });

@@ -26,12 +26,16 @@ export function foldLine(a: Away, now: number) {
 /** Why a wake that is late has not come. */
 const lateText = (r: { overdue?: number; critical?: true; status?: string }) => `Overdue: it should have reopened at ${localTime(r.overdue!)}${r.critical ? '; memory is critically short, so nothing opens' : r.status === 'red' ? '; the device is red' : ''}.`;
 const HOW = 'One of them: /boss board show <name or id>. Continue: /boss resume <name or id> [-- what to do there]. Your own pause over it: /boss pause <name or id> [until <ISO time>] [-- why].';
+/** What it waits for by name, in one line; nothing for a clock alone. */
+const waitsText = (c: AwayRow['condition']) => c?.on && `waits for ${c.on.slice(0, 3).map(n => `«${n}»`).join(', ')}${c.on.length > 3 ? ` and ${c.on.length - 3} more` : ''}`;
+/** The main's words for its pause, and what it waits for where these do not say it already. */
+const whyText = (r: Pick<AwayRow, 'why' | 'condition'>) => [r.condition?.on?.join() === r.why ? '' : r.why, waitsText(r.condition)].filter(Boolean).join(' · ');
 const grouped = <T extends { project: string }>(rows: readonly T[]) => [...Map.groupBy(rows, r => r.project)];
 /** What a row waits for now, in a word or two. */
 function stateWord(r: AwayRow, now: number) {
 	if (r.status === 'failed') return 'could not be reopened';
 	if (r.overdue !== undefined) return `overdue since ${shortTime(r.overdue, now)}`;
-	return r.status === 'red' ? 'waiting for room (device red)' : r.status === 'wake' ? 'continuing' : r.condition ? shortTime(r.condition.until, now) : `${r.hold?.stopping ? 'pausing' : `paused ${age(r.since, now)}`}`;
+	return r.status === 'red' ? 'waiting for room (device red)' : r.status === 'wake' ? 'continuing' : r.condition ? `${r.condition.by === 'time' ? '' : 'at the latest '}${shortTime(r.condition.until, now)}` : `${r.hold?.stopping ? 'pausing' : `paused ${age(r.since, now)}`}`;
 }
 
 /** `/boss board away [project | closed]`: the fold opened, those that wait for him first, then those that come back by themselves. */
@@ -40,7 +44,7 @@ export function awayText(dir: string, now: number, live: ReadonlySet<string>, wa
 	if (q === 'closed') return all.closed.length ? [`Closed by themselves in the last 14 days: ${all.closed.length}`, ...grouped(all.closed).flatMap(([project, list]) => [`${project} (${list.length})`, ...list.map(r => `  ${r.name} · ${r.why} · ${shortTime(r.at, now)}`)]), 'Open again: /boss resume <name or id> [-- what to do there].'].join('\n') : 'No tab has closed by itself in the last 14 days.';
 	const both = [...all.needs, ...all.rows].filter(r => !q || r.project.toLowerCase() === q).sort(inOrder), his = both.filter(r => !r.condition), rest = both.filter(r => r.condition);
 	if (!both.length && (q || !all.closed.length)) return q ? `Nothing is paused in project ${want.trim()}.` : 'Nothing is paused.';
-	const group = (title: string, rows: AwayRow[]) => rows.length ? [`${title} (${rows.length})`, ...rows.map(r => `  ${r.name} · ${r.project} · ${r.need ?? r.hold?.why ?? r.why} · ${stateWord(r, now)}`)] : [];
+	const group = (title: string, rows: AwayRow[]) => rows.length ? [`${title} (${rows.length})`, ...rows.map(r => `  ${r.name} · ${r.project} · ${r.need ?? r.hold?.why ?? whyText(r)} · ${stateWord(r, now)}`)] : [];
 	return [q ? `Paused in ${both[0]!.project}: ${both.length}` : foldLine(all, now), ...group('Waiting for you to continue', his), ...group('With a condition', rest),
 		...(all.closed.length && !q ? [`Closed by themselves: ${all.closed.length} (/boss board away closed)`] : []), HOW].join('\n');
 }
@@ -77,7 +81,7 @@ export const awayCounts = (a: Away) => a.rows.length || a.needs.length || a.clos
 export function awaySection(dir: string, now: number, live: ReadonlySet<string>, q: { name?: string; repo?: string }, files = true) {
 	const a = awayOf(dir, now, live), counts = awayCounts(a), asked = !!(q.name || q.repo);
 	const hit = (r: { name: string; session: string; project: string }) => (!q.name || r.name.toLowerCase().includes(q.name) || r.session.startsWith(q.name)) && (!q.repo || r.project.toLowerCase() === q.repo);
-	const row = ({ name, session, project, workspace, why, since, condition, hold, by, status, need, unmet, error, unserved, overdue }: AwayRow) => ({ main: name, session, project, workspace, for: why, since: iso(since), pausedBy: by, ...(condition ? { wakes: iso(condition.until) } : { wakes: `only when the boss continues it; paused for ${age(since, now)}` }), ...(hold && { messages: 'kept until then; nothing else wakes it' }), status, ...(overdue !== undefined && { overdue: iso(overdue) }), ...(need && { need }), ...(unmet && { unmet }), ...(error && { error: files ? error : untold({ error, unserved }) }) });
+	const row = ({ name, session, project, workspace, why, since, condition, hold, by, status, need, unmet, error, unserved, overdue }: AwayRow) => ({ main: name, session, project, workspace, for: why, since: iso(since), pausedBy: by, ...(condition ? { ...(condition.on && { waitsFor: condition.on }), wakes: iso(condition.until) } : { wakes: `only when the boss continues it; paused for ${age(since, now)}` }), ...(hold && { messages: 'kept until then; nothing else wakes it' }), status, ...(overdue !== undefined && { overdue: iso(overdue) }), ...(need && { need }), ...(unmet && { unmet }), ...(error && { error: files ? error : untold({ error, unserved }) }) });
 	const needs = a.needs.filter(r => !asked || hit(r)).map(row);
 	return counts || needs.length ? { ...(asked ? {} : counts), ...(needs.length && { needSomebody: needs }), ...(asked && { list: a.rows.filter(hit).map(row), closedByThemselves: a.closed.filter(hit).map(({ name, at, why, ...r }) => ({ main: name, ...r, for: why, at: iso(at) })) }) } : undefined;
 }
@@ -90,7 +94,7 @@ export function showParked(dir: string, rows: LocalRow[], live: ReadonlySet<stri
 	for (const { session, name, workspace, kind: _k, state: _s, agent: _a, by: _b, ...parked } of shown) {
 		if (!files && parked.command) { delete parked.command; parked.error = untold(parked); }
 		const status = parked.status === 'failed' ? parked.command ? recovery(parked.error!, parked.command) : `Reopen failed: ${parked.error}.` : parked.overdue !== undefined ? lateText(parked) : parked.status === 'red' ? 'Waiting for room: device red.' : parked.status === 'wake' ? 'Continuing.' : '';
-		const text = [parked.need && `Waits for you: ${parked.need}`, parked.unmet && `Its wait can no longer be met: ${parked.unmet}.`, parked.hold ? `Paused by the boss for ${age(parked.since!, now)}${parked.hold.why ? `: ${parked.hold.why}` : ''}. ${parked.overdue !== undefined ? '' : backText(parked)} It was waiting for: ${parked.why}.` : parked.overdue !== undefined ? `${parked.why}.` : `${parked.why}; until ${localTime(parked.condition!.until)}.`, status, parked.hold ? 'Messages to it are kept until then.' : MAIL_LIMIT].filter(Boolean).join(' ');
+		const text = [parked.need && `Waits for you: ${parked.need}`, parked.unmet && `Its wait can no longer be met: ${parked.unmet}.`, parked.hold ? `Paused by the boss for ${age(parked.since!, now)}${parked.hold.why ? `: ${parked.hold.why}` : ''}. ${parked.overdue !== undefined ? '' : backText(parked)} It was waiting for: ${parked.why}.` : parked.overdue !== undefined ? `${parked.why}.` : `${[parked.why, waitsText(parked.condition)].filter(Boolean).join('; ')}; until ${localTime(parked.condition!.until)}.`, status, parked.hold ? 'Messages to it are kept until then.' : MAIL_LIMIT].filter(Boolean).join(' ');
 		rows.push({ session, main: name, workspace, tab: '', state: 'parked', parked, now: text, items: items.get(session) ?? [] });
 	}
 	return away;

@@ -16,8 +16,8 @@ export function conditionWords(p: ParkLine, now: number): string | undefined {
 	if (p.status === "red" || p.overdue !== undefined) return `${c?.by === "time" && c.until <= now ? m.pu_due({ time: whenOf(c.until, now) }) : m.pu_ready()}${p.critical ? ` ${m.board_park_critical()}` : ""}`;
 	if (!c) return undefined;
 	if (c.by === "time") return m.pu_at({ time: new Date(c.until).toDateString() === new Date(now).toDateString() ? m.pu_today({ time: whenOf(c.until, now) }) : whenOf(c.until, now) });
-	if (c.by === "work") return m.pu_waits({ what: cut(c.on?.join(m.pu_and()) || p.why) });
-	return c.by === "check" ? m.pu_check({ what: cut(p.why) }) : m.pu_answer({ what: cut(p.need ?? p.why) });
+	if (c.by === "answer") return m.pu_answer({ what: cut(p.need ?? p.why) });
+	return `${c.by === "work" ? m.pu_waits({ what: cut(c.on?.join(m.pu_and()) || p.why) }) : m.pu_check({ what: cut(p.why) })} · ${m.pu_latest({ time: whenOf(c.until, now) })}`;
 }
 /** Its second line: why it could not be opened, that it is on its way, what he must answer, or its condition. None for one that only waits for him. */
 export function pauseLine(p: AwayRow, now: number): string | undefined {

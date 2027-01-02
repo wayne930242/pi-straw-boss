@@ -7,7 +7,7 @@ export interface PauseCondition {
 	by: 'time' | 'work' | 'check' | 'answer';
 	/** With `time`, when it comes back; else the latest time. Once it has passed, the row's `overdue` or `status` says what it waits for now. */
 	until: number;
-	/** `work` alone: what it waits for, each by its subject, or by its link where nothing here names it. Without one, the row's `why` says it in the main's words. */
+	/** `work` alone: what it waits for, each in words: a todo or an item by its subject, a car by its tickets or its branch, and what nothing here names by the main's own todo that waits on it. Never a bare sha or uid. Without one, the row's `why` says it in the main's words. */
 	on?: string[];
 }
 /** What was met while his pause lay over it. It woke nothing and is told at 繼續, each once. `what`: `time` (the work's own date came), `message`, `answer` (to its card), `<link> <state>` with a state of
@@ -61,7 +61,7 @@ export interface Away { rows: AwayRow[]; needs: AwayRow[]; closed: ClosedRow[]; 
 export interface AwayLook extends Partial<ParkLine> {
 	kind: 'parked' | 'closed'; state?: AwayRow['state']; by?: AwayRow['by']; session: string; name: string; project: string; workspace: string; why: string; since: number; folder?: string; file: string;
 	/** Its waits as one text each, with the main behind it: `todo:… «Subject» of <main>`. */ waits: string[];
-	/** The same waits as the link and its subject. */ waitsFor?: { link: string; name?: string }[];
+	/** The same waits as the link and the words `PauseCondition.on` has for it. */ waitsFor?: { link: string; name?: string }[];
 	/** The messages that are kept for it. It reads them when it is continued. */ mail?: number;
 	wake?: string; answer?: string; todos: { id: number; subject: string; status: string; waitsOn?: string; until?: string }[];
 }
