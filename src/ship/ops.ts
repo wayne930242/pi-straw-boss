@@ -6,7 +6,7 @@ import { parseAt, parseSpan } from "../linetext.ts";
 import { lineageHead } from "../pool/lineage.ts";
 import { tieChild, tieQuery } from "../server/childtie.ts";
 import { printShip } from "../shipprint.ts";
-import { type ShipLog, type ShipNet, type ShipView, STEP_WORDS } from "../contracts/ship.ts";
+import { orderWords, type ShipLog, type ShipNet, type ShipView, STEP_WORDS } from "../contracts/ship.ts";
 import { type Question, questions, yesTo } from "./allow.ts";
 import { entriesOf } from "./brief.ts";
 import { derive, REPAIR_LINES, sinceReview, subjects, ticketsIn } from "./derive.ts";
@@ -371,7 +371,7 @@ export function createShip(d: ShipDeps) {
 			for (const q of questions(store.state)) if (q.asks.every((x) => x.why !== "asked-before")) store.append("boss", yesTo(q));
 			const rows = Object.entries(targetsOf(store.state)).map(([k, t]) => {
 				const note = yesFor(store.state, k, t) ? a.say("（以前每次都問你：在上線清單上按同意才會開始）", " (it asked you each time until now: it starts once you press yes on the ship list)") : t.ask ? a.say("（每次都會問你）", " (asks you each time)") : "";
-				return `  ${line(t.name, 80)}${a.say("：", ": ")}${t.deploy ? plain(t.deploy) : a.say("別的東西部署，sb 只讀回", "something else deploys it, sb only reads")}${note}`;
+				return `  ${line(t.name, 80)}${a.say("：", ": ")}${t.deploy ? plain(t.deploy) : a.say("別的東西部署，sb 只讀回", "something else deploys it, sb only reads")}${t.deploy && t.after ? `${a.say("；", "; ")}${word(a.lang, orderWords(line(t.after, 80)))}` : ""}${note}`;
 			});
 			return { ok: true, text: [a.say(`${repo.name} 打開了：sb 會合併進 ${on.base}，測試：${on.gate.join("、") || "沒有"}。`, `${repo.name} is on: sb joins into ${on.base}, gate: ${on.gate.join(", ") || "none"}.`), ...(rows.length ? [a.say("合併後會用這些指令部署：", "What is merged is deployed by these commands:"), ...rows] : [])].join("\n") };
 		}

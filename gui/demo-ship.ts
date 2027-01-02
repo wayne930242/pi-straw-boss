@@ -94,12 +94,12 @@ export function demoShip(state: ShipState, now: number): ShipNet {
 			break;
 		// ---------- his yes ----------
 		case "allow": case "allow-free": {
-			const free = { id: "y2", why: { is: "asked-before" as const }, command: "scripts/deploy sunny-stationery", since: ago(6) };
+			const free = { id: "y2", why: { is: "asked-before" as const }, command: "scripts/deploy sunny-stationery", after: "test", since: ago(6) };
 			web.entries = [...joining.map((e) => ({ ...e, state: "merged" as const, version: "v42" })), { ...ready[1]!, state: "joining", alone: undefined }, ready[0]!, back].map((e) => JSON.parse(JSON.stringify(e)) as ShipEntryView);
 			web.lane = { state: "joining", join: join("v43", 4, [ready[1]!]) };
 			web.versions.unshift(version(42, 9, [[11, T.round], [10, T.login]], { live: [] }));
 			web.targets = [...(state === "allow" ? [
-				{ target: "show", name: said("展示站", "Show site"), kind: "first" as const, next: "v42", yes: { id: "y1", why: { is: "first" as const }, command: "scripts/deploy demo", since: ago(6) } },
+				{ target: "show", name: said("展示站", "Show site"), kind: "first" as const, next: "v42", yes: { id: "y1", why: { is: "reordered" as const }, command: "scripts/deploy demo", was: { after: "test" }, since: ago(6) } },
 				first({ next: "v42", yes: { id: "y1", why: { is: "changed" }, before: "scripts/deploy test", command: "scripts/deploy test --image registry.example/web:$SHIP_VERSION --skip-backup --wait 600", since: ago(6) } }),
 			] : [first()]), { ...asking(12).at(-1)!, kind: "after", after: "test", next: "v42", yes: free, planAt: undefined }, ...asking(5)].map((t) => JSON.parse(JSON.stringify(t)) as ShipTargetView);
 			break;

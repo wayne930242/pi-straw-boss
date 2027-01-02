@@ -104,6 +104,29 @@ test("a changed, a renamed and a freed target each wait for a yes", async () => 
 	assert.ok(!(await w.call({ do: "go", role: "boss", on: "stage" })).ok, "go is no yes");
 });
 
+test("his yes is to the command and its `after`: changed, removed or added, nothing goes there before he says yes again", async () => {
+	const set = async (targets: Targets) => { w.push({ ".straw-boss/ship.json": JSON.stringify({ gate: ["true"], targets }) }); await ship(); }, shop = (after?: string) => ({ test: T, stage: T, shop: { ...T, ...(after ? { after } : {}) } });
+	await open(shop("test"));
+	await ship();
+	assert.deepEqual([at("shop"), view("shop").yes], [commitOf("v1"), undefined]);
+	const ids: string[] = [];
+	for (const [after, was] of [["stage", { after: "test" }], [undefined, { after: "test" }]] as const) {
+		await set(shop(after));
+		const yes = view("shop").yes!;
+		assert.deepEqual([yes?.why.is, yes?.command, yes?.before, yes?.after, yes?.was, at("shop"), at("stage")], ["reordered", deployOf("shop"), undefined, after, was, commitOf("v1"), commitOf(w.state.versions.at(-1)!.version)], `after: ${after}`);
+		ids.push(yes.id);
+	}
+	assert.notEqual(ids[0], ids[1], "another order is another question");
+	assert.equal(((await press({ act: "allow", id: ids[0]! })) as { error?: string }).error, "changed", "he saw another order");
+	assert.ok((await press({ act: "allow", id: ids[1]! }) as { text?: string }).text);
+	await w.settle();
+	assert.deepEqual([at("shop"), view("shop").yes], [commitOf("v3"), undefined]);
+	await set(shop("test"));
+	assert.deepEqual([view("shop").yes?.why.is, view("shop").yes?.was, at("shop")], ["reordered", {}, commitOf("v3")], "one that took everything waits for another now");
+	await set(shop());
+	assert.deepEqual([view("shop").yes, at("shop")], [undefined, commitOf("v5")], "put back as he allowed it, it needs no new yes");
+});
+
 test("`after`: only what is live there, and a closed staging holds up its own target alone", async () => {
 	await open({ test: T, "a b": T, "a2": { ...T, after: "a" }, "b2": { ...T, after: "b" } });
 	w.play = (c) => (c === deployOf("a") ? { code: 75, out: "closed until 18:00\n" } : "real");

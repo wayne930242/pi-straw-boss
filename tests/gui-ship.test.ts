@@ -5,7 +5,7 @@ import { NO_PAGES } from "./ade-pages.ts";
 import { El, page, sessionGlobals } from "./fake-dom.ts";
 import { fakeHistory, rest } from "./fake-history.ts";
 import { declarations, rulesOf, scopedRulesOf } from "./css-rules.ts";
-import { ENTRY_WORDS, SHIP_WORDS, type ShipNet, type ShipView, unnamed, WHY_WORDS } from "../src/contracts/ship.ts";
+import { ENTRY_WORDS, orderWords, SHIP_WORDS, type ShipNet, type ShipView, unnamed, WHY_WORDS } from "../src/contracts/ship.ts";
 import type { Net } from "../src/contracts/snapshot.ts";
 import { mountAde } from "../gui/ade.ts";
 import { popped } from "../gui/backstack.ts";
@@ -567,6 +567,8 @@ test("his yes: every command whole, what changed in it strong, and the button un
 	await w.go("yes:y1");
 	for (const a of asks) { assert.ok(w.texts(".sh-raw").includes(a.yes!.command), a.yes!.command); assert.ok(w.text(".sh-piece").includes(a.name)); }
 	assert.deepEqual(w.texts(".sh-diff b"), ["--image registry.example/web:$SHIP_VERSION --skip-backup --wait 600"]);
+	const was = asks.find((x) => x.yes!.was)!.yes!, old = w.web().targets.find((x) => x.target === was.was!.after)!.name;
+	for (const words of [word(WHY_WORDS.reordered), word(orderWords(old)), word(orderWords())]) assert.ok(w.text(".sh-piece").replaceAll(" ", "").includes(words.replaceAll(" ", "")), words);
 	assert.equal(w.part(".sh-piece").children.at(-1)!.className, "sh-yes");
 	await w.press(m.sh_yes_go(), 200);
 	assert.equal(w.acts().length, 0);

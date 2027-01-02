@@ -54,7 +54,7 @@ export type WhyCode =
 	// the lane stopped
 	| "base-red" | "refused" | "moved" | "merge-failed" | "another-tree" | "dirty"
 	// a target is held, or its deploy failed
-	| "first" | "changed" | "asked-before" | "twice" | "deploy" | "readback" | "undo" | "alone" | "by-hand" | "lacks" | "last-good"
+	| "first" | "changed" | "reordered" | "asked-before" | "twice" | "deploy" | "readback" | "undo" | "alone" | "by-hand" | "lacks" | "last-good"
 	// either
 	| "lost" | "hold" | "unknown-event" | "no-agent" | "not-now" | "offline";
 export const WHY_WORDS: Record<WhyCode, Words> = {
@@ -72,6 +72,7 @@ export const WHY_WORDS: Record<WhyCode, Words> = {
 	dirty: ["主線的資料夾有還沒存進版本的改動", "The base's checkout has uncommitted changes"],
 	first: ["第一次部署", "First deploy"],
 	changed: ["指令改了", "Its command changed"],
+	reordered: ["部署的先後改了", "What it waits for changed"],
 	"asked-before": ["不再詢問", "It no longer asks"],
 	twice: ["連續兩版沒有成功", "Two versions in a row failed"],
 	deploy: ["部署指令沒有成功", "The deploy command failed"],
@@ -148,8 +149,13 @@ export interface ShipLaneView {
 	join?: { version: string; since: number; round: number; entries: string[]; steps: ShipStepView[]; agents: ShipAgent[] };
 	stop?: ShipStop;
 }
-/** `id` names what he is asked; it changes with the targets and the commands in it. `before`: the command he allowed last. `card`: the card, where a tower holds one. */
-export interface ShipYes { id: string; why: Why; command: string; before?: string; since: number; card?: string }
+/** When a target takes a version, by the target it waits for. He says yes to this too: without it a version that nobody tried elsewhere would go there. */
+export const orderWords = (after?: string): Words => (after === undefined ? ["一合併就部署", "as soon as it is merged"] : [`在 ${after} 上線以後才部署`, `once it is live on ${after}`]);
+/**
+ * `id` names what he is asked; it changes with the targets, their commands and what they wait for. `before`: the command he allowed last, where it was another. `after`: the target it waits for.
+ * `was`: he allowed another order last, with the target it waited for then, if any. `card`: the card, where a tower holds one.
+ */
+export interface ShipYes { id: string; why: Why; command: string; before?: string; after?: string; was?: { after?: string }; since: number; card?: string }
 /** `target` in every type here is the key of ship.json; the page looks the name up in `ShipView.targets`, and shows the key of one that is no longer there. */
 export interface ShipTargetView {
 	/** Its key in ship.json, and the name shown (the key without one). */

@@ -41,9 +41,9 @@ export interface Place {
 	/** The last version that was live there, as the commit it ran as. */ good?: Ran;
 	/** Stable cuts: by version, the commits on top of it that a deploy of it named here. */ cuts: Record<string, string[]>;
 	/** The target went back without sb. */ reverted?: true;
-	/** The command he said yes to. */ allowed?: string;
+	/** The command he said yes to, and the target it waited for then. */ allowed?: string; allowedAfter?: string;
 	/** It asked him each time, and he has not said since that it need not. */ asked?: true;
-	/** Since when this command waits for his yes. */ wants?: { command: string; at: number };
+	/** Since when this command, with what it waits for, waits for his yes. */ wants?: { command: string; after?: string; at: number };
 	failed: Failure[];
 	/** The versions whose deploy failed there and that no deploy brought since: a read that names one proves nothing. */ broken: string[];
 	/** The last failure: only a version merged after it is tried. */ bar?: number;
@@ -74,12 +74,14 @@ export const versionAt = (s: State, commit: string): string | undefined => s.ver
 export const isFirst = (t: Target): boolean => !t.after && !t.ask && Boolean(t.deploy ?? t.read);
 export const covers = (x: { upto?: string; missing?: string[] }, version: string): boolean => rank(version) <= rank(x.upto) && !x.missing?.includes(version);
 export const isLive = (s: State, target: string, version: string): boolean => covers(place(s, target), version);
+/** Why he is asked. */
+export type Asks = "first" | "changed" | "reordered" | "asked-before";
 /** Whether he has to say yes before anything of it runs. What something else deploys to needs none, and one with `ask` has his yes to each plan. */
-export function yesFor(s: State, target: string, t: Target = targetsOf(s)[target]!): "first" | "changed" | "asked-before" | undefined {
+export function yesFor(s: State, target: string, t: Target = targetsOf(s)[target]!): Asks | undefined {
 	const p = place(s, target);
-	return !t.deploy || t.ask ? undefined : p.asked ? "asked-before" : p.allowed === undefined ? "first" : p.allowed === t.deploy ? undefined : "changed";
+	return !t.deploy || t.ask ? undefined : p.asked ? "asked-before" : p.allowed === undefined ? "first" : p.allowed !== t.deploy ? "changed" : p.allowedAfter !== t.after ? "reordered" : undefined;
 }
-/** The first targets he said yes to, also where a changed command waits for a new one. */
+/** The first targets he said yes to, also where a changed one waits for a new yes. */
 export const firsts = (s: State): string[] => Object.entries(targetsOf(s)).filter(([k, t]) => isFirst(t) && (!t.deploy || (place(s, k).allowed !== undefined && !place(s, k).asked))).map(([k]) => k);
 /** A tested entry is over once it is live on every first target he said yes to, and on one at least; where there is no first target, at once. */
 const over = (s: State, e: Entry): boolean => ((on) => (on.length ? on.every((k) => isLive(s, k, e.version!)) : !Object.values(targetsOf(s)).some(isFirst)))(firsts(s));
@@ -121,7 +123,7 @@ export function foldTargets(s: State, e: ShipEvent, lifted?: Hold): void {
 	const put = (target: string, over: Partial<Place>, ...gone: (keyof Place)[]) => { const p = { ...place(s, target), ...over }; for (const k of gone) delete p[k]; s.targets = { ...s.targets, [target]: p }; };
 	switch (e.ev) {
 		case "join": case "settings": take(s, e.settings, e.at); break;
-		case "allow": for (const { target, deploy } of e.targets) put(target, { allowed: deploy }, "asked", "wants"); break;
+		case "allow": for (const { target, deploy, after } of e.targets) put(target, { allowed: deploy, ...(after === undefined ? {} : { allowedAfter: after }) }, "asked", "wants", ...(after === undefined ? (["allowedAfter"] as const) : [])); break;
 		case "run": return started(s, e, put);
 		case "end": return finished(s, e, put);
 		case "running": {
@@ -196,11 +198,11 @@ function finished(s: State, e: Extract<ShipEvent, { ev: "end" }>, put: Put): voi
 		put(r.of, { blind: 0, read: { n: r.n, at: e.at, answered: e.commit !== undefined || e.said !== undefined, failed: e.result === "red" && e.said === undefined ? (p.read?.failed ?? 0) + 1 : 0 }, behind: late ? p.behind + gap : 0, ...(p.tries ? { tries: { ...p.tries, spent: p.tries.spent + (idle ? 0 : gap) } } : {}) }, ...(e.commit ? (["left"] as const) : []));
 	}
 }
-/** The settings in force. A target that asks him is remembered as such, a command he has not said yes to waits from now on, and a stop goes with its target, but not his pause: the target may come back. */
+/** The settings in force. A target that asks him is remembered as such, a command or an order he has not said yes to waits from now on, and a stop goes with its target, but not his pause: the target may come back. */
 function take(s: State, settings: Settings, at: number): void {
 	s.settings = settings;
 	for (const [k, t] of Object.entries(settings.targets)) {
-		const p = place(s, k), { wants, ...rest } = p, why = yesFor(s, k, t), now: Place = t.ask ? { ...rest, asked: true } : why ? { ...rest, wants: wants?.command === t.deploy ? wants! : { command: t.deploy!, at } } : rest;
+		const p = place(s, k), { wants, ...rest } = p, why = yesFor(s, k, t), now: Place = t.ask ? { ...rest, asked: true } : why ? { ...rest, wants: wants?.command === t.deploy && wants?.after === t.after ? wants! : { command: t.deploy!, ...(t.after ? { after: t.after } : {}), at } } : rest;
 		s.targets = { ...s.targets, [k]: now };
 	}
 	const stays = (on: string | undefined) => on === undefined || on === "lane" || on === "settings" || settings.targets[on] !== undefined;

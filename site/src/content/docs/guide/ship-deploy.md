@@ -36,12 +36,13 @@ This version of sb does not deploy to a target with `ask` yet.
 
 ## Your yes
 
-Nothing runs on a new target before you have said yes to its command.
+Nothing runs on a new target before you have said yes to its command and its `after`.
 sb asks once, with the whole command, on a card and on the ship list.
-It asks again when the command changes, and when a target that had `ask` no longer has it.
+It asks again when the command changes, when `after` is changed, added or removed, and when a target that had `ask` no longer has it.
+Until you say yes, no new version goes there. The card shows what you allowed last beside what is there now.
 A script that changes behind the same command asks nobody, so its review is where that is looked at.
 
-`/boss ship on`, typed by you, prints the commands and counts as your yes to them.
+`/boss ship on`, typed by you, prints the commands with what each target waits for, and counts as your yes to them.
 A target that used to ask you each time still needs its own yes.
 
 ## Write `deploy`

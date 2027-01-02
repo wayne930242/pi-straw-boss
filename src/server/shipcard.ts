@@ -1,5 +1,5 @@
 import { readAuto } from "../autostate.ts";
-import { WHY_WORDS } from "../contracts/ship.ts";
+import { orderWords, WHY_WORDS } from "../contracts/ship.ts";
 import { HEAD_KEY } from "../headkey.ts";
 import type { Question } from "../ship/allow.ts";
 import { type Lang, line, plain, sayIn, word } from "../ship/words.ts";
@@ -16,11 +16,12 @@ export const DEPLOY = 0;
 const CARD_MAX = 3500;
 export function shipCard(q: ShipAsk, lang: Lang): Card | undefined {
 	const say = sayIn(lang), free = q.asks.every((x) => x.why === "asked-before"), names = q.asks.map((x) => line(x.name, 80)).join(say("、", ", "));
-	const rows = q.asks.map((x) => `${line(x.name, 80)}${say("（", " (")}${word(lang, WHY_WORDS[x.why])}${say("）：", "): ")}${plain(x.command)}${x.before === undefined ? "" : say(`（原本是：${plain(x.before)}）`, ` (before: ${plain(x.before)})`)}`);
+	const order = (after?: string) => word(lang, orderWords(after === undefined ? undefined : line(after, 80)));
+	const rows = q.asks.map((x) => `${line(x.name, 80)}${say("（", " (")}${word(lang, WHY_WORDS[x.why])}${say("）：", "): ")}${plain(x.command)}${x.before === undefined ? "" : say(`（原本是：${plain(x.before)}）`, ` (before: ${plain(x.before)})`)}${x.after === undefined && !x.was ? "" : `${say("；", "; ")}${order(x.after)}`}${x.was ? say(`（原本是：${order(x.was.after)}）`, ` (before: ${order(x.was.after)})`) : ""}`);
 	const card: Card = {
 		type: "choice", lang: lang === "zh" ? "zh-TW" : "en", happened: `${say(`${q.name} 的部署指令，同意之前什麼都不會跑：`, `The deploy commands of ${q.name}. Nothing runs before your yes:`)}\n${rows.join("\n")}`,
 		do: free ? say(`${names} 以前每一版都先問你。以後新的版本要不經過你就自己上線嗎？`, `${names} asked you before each version until now. Should new versions go live there without asking you?`) : say(`要讓新的版本自動部署到 ${names} 嗎？`, `Should new versions deploy to ${names} by themselves?`),
-		options: [{ label: say("可以上線", "Deploy there"), then: say("測試通過、合併後的版本會用上面的指令自己部署過去。指令改了會再問你。", "What passed its tests and is merged deploys there by the commands above. A changed command asks you again.") }, { label: say("先不要", "Not yet"), then: say("那裡維持現狀。要改變主意，在上線清單上按同意。", "It stays as it is. To change your mind, press yes on the ship list.") }],
+		options: [{ label: say("可以上線", "Deploy there"), then: say("測試通過、合併後的版本會用上面的指令自己部署過去。指令或部署的先後改了會再問你。", "What passed its tests and is merged deploys there by the commands above. A changed command or order asks you again.") }, { label: say("先不要", "Not yet"), then: say("那裡維持現狀。要改變主意，在上線清單上按同意。", "It stays as it is. To change your mind, press yes on the ship list.") }],
 	};
 	return card.happened.length + card.do.length > CARD_MAX ? undefined : card;
 }

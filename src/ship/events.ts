@@ -62,8 +62,8 @@ export interface Bodies {
 	failed: { target: string; version: string; why: Why; run: string; read?: string; undone?: string };
 	/** It is on the base already and has to be repaired: a reader found it after another tree, or the deployer named it, then with the `target`. `run`: that reader, or the deploy that failed. */
 	blame: { entry: string; target?: string; why: Why; run?: string };
-	/** His yes to targets, each to this very command. `id`: the question he answered on the page. */
-	allow: { targets: { target: string; deploy: string }[]; id?: string } & Pressed;
+	/** His yes to targets, each to this very command and to what it waits for (`after`). `id`: the question he answered on the page. */
+	allow: { targets: { target: string; deploy: string; after?: string }[]; id?: string } & Pressed;
 	/** `unchecked`: the base's tree is not the one that passed. */
 	merged: { version: string; join: string; commit: string; tree: string; entries: string[]; unchecked?: true; noTests?: true; greenAfterRerun?: true };
 	hold: { on: string; why: Why; until?: number; run?: string } & Pressed;

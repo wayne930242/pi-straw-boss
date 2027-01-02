@@ -1,4 +1,4 @@
-import { ENTRY_WORDS, SHIP_WORDS, type ShipAgent, type ShipEntryView, type ShipPlanStep, type ShipPlanView, type ShipStepView, type ShipTargetView, type ShipTone, type ShipVersionView, type ShipYes, unnamed, WHY_WORDS } from "../src/contracts/ship.ts";
+import { ENTRY_WORDS, orderWords, SHIP_WORDS, type ShipAgent, type ShipEntryView, type ShipPlanStep, type ShipPlanView, type ShipStepView, type ShipTargetView, type ShipTone, type ShipVersionView, type ShipYes, unnamed, WHY_WORDS } from "../src/contracts/ship.ts";
 import { agentOf } from "./agent.ts";
 import { h, hc, type Kid, nodes, put } from "./dom.ts";
 import { aim } from "./render.ts";
@@ -55,9 +55,14 @@ function log(c: Ctx, run: string | undefined, first?: string): Kid {
 const cut2 = (l: string) => ((x) => (x.length > 400 ? `${x.slice(0, 399)}…` : x))(code(l));
 
 // ---------- his yes to a command ----------
-function askedOf(t: ShipTargetView & { yes: ShipYes }, mixed: boolean): Kid {
+/** When it takes a version, which he says yes to as well: both, where it was another. */
+function order(c: Ctx, { after, was }: ShipYes): Kid[] {
+	const words = (key?: string) => say(key === undefined ? word(orderWords()) : line(({ name }) => word(orderWords(name)), { name: cut(nameOf(c.ship, c.v.id, key), 60) }));
+	return was ? [h("small", null, m.sh_was()), words(was.after), h("small", null, m.sh_is()), words(after)] : after === undefined ? [] : [words(after)];
+}
+function askedOf(c: Ctx, t: ShipTargetView & { yes: ShipYes }, mixed: boolean): Kid {
 	const { why, command: now, before } = t.yes;
-	return hc("section", "sh-asked", h("header", null, h("h3", null, cut(t.name, 80)), h("b", null, word(WHY_WORDS[why.is]))), say(prose(why.is === "first" ? m.sh_yes_first() : before !== undefined ? m.sh_yes_changed() : why.text && cut(why.text), mixed && (t.kind === "ask" ? m.sh_yes_then_ask() : m.sh_yes_then()))), ...command(now, before));
+	return hc("section", "sh-asked", h("header", null, h("h3", null, cut(t.name, 80)), h("b", null, word(WHY_WORDS[why.is]))), say(prose(why.is === "first" ? m.sh_yes_first() : before !== undefined ? m.sh_yes_changed() : why.text && cut(why.text), mixed && (t.kind === "ask" ? m.sh_yes_then_ask() : m.sh_yes_then()))), ...command(now, before), ...order(c, t.yes));
 }
 function yes(c: Ctx, id: string): Piece | undefined {
 	const card = yesOf(c.v).find((x) => x.id === id);
@@ -68,8 +73,8 @@ function yes(c: Ctx, id: string): Piece | undefined {
 	return {
 		title: words, id: `yes ${id}`,
 		kids: [pilled("need", word(SHIP_WORDS.asks.words), ago(since, c.now)), title(words), ...(free
-			? [facts([m.sh_free_so_far(), m.sh_free_was()], [m.sh_free_after(), m.sh_free_will()]), h("small", null, m.sh_command()), ...asks.flatMap((t) => [!one && h("h3", null, cut(t.name, 80)), ...command(t.yes.command, t.yes.before)]), ends(one && now ? line(m.sh_free_stays, { name: names, version: now }) : m.sh_free_all(), m.sh_free_no())]
-			: [!mixed && say((ask ? m.sh_yes_then_ask : m.sh_yes_then)()), ...asks.map((t) => askedOf(t, mixed)), ends(one ? m.sh_yes_this() : m.sh_yes_all({ n: asks.length }), m.sh_yes_no())])],
+			? [facts([m.sh_free_so_far(), m.sh_free_was()], [m.sh_free_after(), m.sh_free_will()]), h("small", null, m.sh_command()), ...asks.flatMap((t) => [!one && h("h3", null, cut(t.name, 80)), ...command(t.yes.command, t.yes.before), ...order(c, t.yes)]), ends(one && now ? line(m.sh_free_stays, { name: names, version: now }) : m.sh_free_all(), m.sh_free_no())]
+			: [!mixed && say((ask ? m.sh_yes_then_ask : m.sh_yes_then)()), ...asks.map((t) => askedOf(c, t, mixed)), ends(one ? m.sh_yes_this() : m.sh_yes_all({ n: asks.length }), m.sh_yes_no())])],
 	};
 }
 

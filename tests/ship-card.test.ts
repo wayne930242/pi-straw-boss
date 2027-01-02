@@ -65,6 +65,9 @@ test("a question that changed closes its card, and a press on it does nothing", 
 	sync();
 	assert.equal(open().length, 1);
 	assert.match(open()[0]!.card!.happened!, /--fast \(before: scripts\/deploy test\)/);
+	asks = [Q("y4", { why: "reordered", was: { after: "stage" } })];
+	sync();
+	assert.match(open()[0]!.card!.happened!, /scripts\/deploy test; as soon as it is merged \(before: once it is live on stage\)$/);
 	asks = [];
 	sync();
 	assert.equal(open().length, 0);

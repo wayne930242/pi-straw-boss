@@ -49,7 +49,7 @@ export function viewOf(s: State, d: ViewDeps): ShipView {
 			...(next && next.version !== x?.version ? { next: next.version, ...(waits ? { waits } : {}) } : {}),
 			...(x && (!undoFrom(s, x) || (x.undo && !s.runs[x.undo]?.end)) ? { running: { version: back ?? x.version, since: s.runs[x.undo ?? x.run]?.at ?? d.now, ...(x.undo ? { undo: true as const } : {}), run: x.undo ?? x.run } } : {}),
 			...(p.notNow ? { notNow: { line: p.notNow.line, since: p.notNow.since, again: p.notNow.at + AGAIN_MS } } : {}), ...(h ? { hold: stop(h) } : {}), ...(tab ? { agent: agent(tabSession(tab), "deployer", "deployer") } : {}),
-			...(q && yes ? { yes: { id: q.id, why: { is: yes.why }, command: yes.command, ...(yes.before === undefined ? {} : { before: yes.before }), since: yes.since } } : {}),
+			...(q && yes ? { yes: { id: q.id, why: { is: yes.why }, command: yes.command, ...(yes.before === undefined ? {} : { before: yes.before }), ...(yes.after === undefined ? {} : { after: yes.after }), ...(yes.was ? { was: yes.was } : {}), since: yes.since } } : {}),
 		};
 	};
 	/** Where a version failed and still stands, no other is called live. */
