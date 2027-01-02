@@ -57,7 +57,7 @@ export function measureBudgets(dir) {
 	const ship = [...chunks, ...css].filter(name => /^ship(lines)?-/.test(name));
 	// And the pane of paused work (gui/paused.ts), which loads when its door is first pressed.
 	const paused = [...chunks, ...css].filter(name => /^paused-/.test(name));
-	// And the line of the lent Mac (gui/loan.ts), which loads with the first `net.loan`.
+	// And the line of the lent Mac (gui/loan.ts), which loads with the first `net.loan`. Its ceiling went from 11,000 to 12,000 for the way from the phone's notice to it (1/3).
 	const loan = [...chunks, ...css].filter(name => /^loan-/.test(name));
 	// And the row of the phone's notices (gui/push.ts), which loads with the settings on a phone. The worker (`sw.js`) is no part of a page.
 	const push = [...chunks, ...css].filter(name => /^push-/.test(name));
