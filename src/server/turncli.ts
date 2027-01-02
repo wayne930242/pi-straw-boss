@@ -21,7 +21,7 @@ import { heldTurns, TURN_BOSS, TURN_HELD, TURN_TODO } from "../turnmark.ts";
 import { awakeStep, type Stamp } from "./awake.ts";
 import { answered, heldFor, type HeavyIo, quoted, slotsFull, STOPPED, type Stop, stopOf, takeSlot } from "./heavycli.ts";
 import { callServer, type ServerCall } from "../server-call.ts";
-import { JOINED, runJoined } from "./joincli.ts";
+import { JOINED, loanText, runJoined } from "./joincli.ts";
 import { LOAN, runLoan } from "./loancli.ts";
 import { LOCK_NAME } from "./trainlock.ts";
 import { cliCommand } from "./version.ts";
@@ -102,6 +102,8 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 		if (error instanceof Refused) return (io.err(`sb: ${error.message}; the program did not run\n`), 1);
 		return broken(io, asked.line, error);
 	}
+	const tellLoan = (end?: true) => { const text = loanText(io.stateDir, asked.line, req, now(), end); if (text) io.err(`sb: ${withCli(text, cliCommand())}\n`); };
+	tellLoan();
 	const hint = missText(line.past(), req.key, req.est), carries = carriesText(line.look(), ticket.entry.id, req.carries);
 	if (ticket.back) io.err(`sb: back in its earlier place on ${asked.line}\n`);
 	for (const text of [hint, req.booked === undefined ? undefined : missedText(ticket.entry), overrunText(line.look(), ticket.entry.id, now())]) if (text) io.err(`sb: ${text}\n`);
@@ -137,6 +139,7 @@ export async function runTurn(argv: string[], io: TurnIo): Promise<number> {
 		}
 		if (typeof code === "number") {
 			if (remote && ownExit) try { await remote.local(code); } catch (e) { io.err(`skylink: exit ${code}; comparison not saved: ${reason(e)}\n`); }
+			tellLoan(true);
 			return code;
 		}
 		if (code === "lost") io.err(`sb: this process stood still and its turn on ${asked.line} went on; the program did not start and waits again\n`);

@@ -15,7 +15,7 @@ export interface Loan {
 	ended?: {
 		at: number; how: LoanEnd;
 		/** What still runs, where it is known. */ left?: string;
-		/** Another agent uses the screen now: it is not free, and his seeing it ends nothing. Once that one is done too it is gone, and `at` is that time. */ next?: { name: string };
+		/** Another agent uses the screen now: it is not free, and his seeing it ends nothing. Once that one is done too it is gone, and `at` is that time. */ next?: { name: string; /** Where a press on the line leads, where it is known. */ session?: string };
 	};
 }
 /** `POST api/loan/seen`: he has seen that it is free. `at` is the `ended.at` he saw; another loan or another end stays. */

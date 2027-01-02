@@ -1,6 +1,7 @@
 import { BASE64_RUN, SECRET } from "../boardauto.ts";
 import { clean } from "../boardtext.ts";
-import { askOf } from "../loanask.ts";
+import { askOf, LEND, lends, withLend } from "../loanask.ts";
+import { spanText } from "../linetext.ts";
 import { asksDrop } from "./dropask.ts";
 
 // The card of a wait for the boss (docs/specs/2026-11-07-wait-cards.md, The tool): pure checks of the fields a tower run gives `tower_memory`, and the shapes the stored entry keeps. The checks look at shape, length, URL form, command form, secret shape, and
@@ -30,7 +31,7 @@ export interface Card {
 	after?: string;
 	options?: Option[];
 	secret?: { name: string };
-	/** The raiser asks for his computer: what for, and for how long (loan.ts). The first option lends it. */
+	/** The raiser asks for his computer: what for, and for how long (loan.ts). The first option, sb's own, lends it. */
 	mac?: { what: string; span: number };
 	/** Absent for `self`: the tower raised the wait itself. */
 	from?: Raiser;
@@ -165,8 +166,8 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 
 	let options: Option[] | undefined;
 	if (type === "choice") {
-		const raw = args.options;
-		if (!Array.isArray(raw) || raw.length < CARD.optionsMin || raw.length > CARD.optionsMax) fail("options", `a choice has ${CARD.optionsMin} to ${CARD.optionsMax} options, each { label, then }`);
+		const mac = args.mac !== undefined, given = mac ? args.options ?? [] : args.options, raw = mac && Array.isArray(given) ? given.filter((o) => !lends((o as { label?: string } | null)?.label)) : given; // sb adds its own (below)
+		if (!Array.isArray(raw) || raw.length < (mac ? 0 : CARD.optionsMin) || raw.length > CARD.optionsMax - (mac ? 1 : 0)) fail("options", mac ? `a card that borrows his Mac has at most ${CARD.optionsMax - 1} options of yours, each { label, then }` : `a choice has ${CARD.optionsMin} to ${CARD.optionsMax} options, each { label, then }`);
 		else {
 			const got: Option[] = [], before = lines.length;
 			raw.forEach((o, i) => {
@@ -224,9 +225,13 @@ export function checkCard(args: Record<string, unknown>, ctx: CheckContext): Che
 	if (args.mac !== undefined) {
 		const ask = askOf(args.mac);
 		if (typeof ask === "string") fail("mac", ask);
-		else if (type !== "choice") fail("mac", "goes with type choice: its first option lends his Mac");
+		else if (type !== "choice") fail("mac", "goes with type choice: one option lends his Mac");
 		else if (from === "self" || (typeof from === "object" && !("none" in from) && ("id" in from ? from.id : from.carried.id).startsWith("link:"))) fail("mac", "names no session of this computer: from is the one that borrows his Mac");
-		else mac = ask;
+		else {
+			const lang = ctx.lang ?? "en", { yes, no } = LEND[lang], zh = lang === "zh-TW", span = spanText(ask.span);
+			mac = ask;
+			if (options) options = withLend(options, (o) => o.label, { yes: { label: yes, then: zh ? `電腦借出約 ${span}，用完 sb 會說。` : `His Mac is lent for about ${span}, and sb says when it is free.` }, no: { label: no, then: zh ? "電腦不借出。" : "His Mac is not lent." } });
+		}
 	}
 	let item: WaitItem | undefined;
 	if (args.item !== undefined) {

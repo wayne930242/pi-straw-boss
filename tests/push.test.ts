@@ -44,6 +44,7 @@ test("a phone subscribes with the key it was given and gets what only it can rea
 	assert.deepEqual(await w.push.send(body, 90_500), []);
 	const { init } = w.sent[0]!, headers = init.headers as Record<string, string>, [, token, given] = /^vapid t=([^,]+), k=(.+)$/.exec(headers.Authorization!)!, [head, claims, sig] = token!.split(".");
 	assert.deepEqual([w.sent.length, w.sent[0]!.url, headers.TTL, headers.Urgency, given, init.redirect], [1, sub("one").endpoint, "90", "high", key, "error"]);
+	assert.equal(headers.Topic, "loan", "a phone that sleeps gets the newest alone");
 	assert.deepEqual(opened(Buffer.from(init.body as Uint8Array)), body);
 	const point = raw(key), jwk = { kty: "EC", crv: "P-256", x: point.subarray(1, 33).toString("base64url"), y: point.subarray(33).toString("base64url") };
 	assert.ok(verify("sha256", Buffer.from(`${head}.${claims}`), { key: createPublicKey({ key: jwk, format: "jwk" }), dsaEncoding: "ieee-p1363" }, raw(sig!)));

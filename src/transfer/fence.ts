@@ -30,6 +30,11 @@ function readFence(dir: string, file: string) {
 	} catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; }
 	return { reason: 'Rotation recovery record unreadable. Keep both sessions and notify the tower.', durable: true as const };
 }
+/** The session a live rotation of this session file goes to, from the moment it has an id: the role record names it only once the new session was accepted. */
+export function heirOfRotation(dir: string, file: string | undefined): string | undefined {
+	if (!file) return undefined;
+	try { const { to } = JSON.parse(readFileSync(pathOf(dir, file), 'utf8')) as { to?: unknown }; return typeof to === 'string' ? to : undefined; } catch { return undefined; }
+}
 export function reserve(k: Kit, a: LiveAttempt) {
 	const { s, guiDir } = k;
 	if (s.fence || tickets().has(a.transferId) || readFence(guiDir, a.from.file)) throw new Error('Unresolved rotation recovery');

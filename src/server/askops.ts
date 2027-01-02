@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { type AskView, ROWS_OLD_MS } from "../asktypes.ts";
 import { type Found, type Net, tookMs } from "../net.ts";
 import { openCalls } from "../ask.ts";
-import { askOf } from "../loanask.ts";
+import { askOf, lends } from "../loanask.ts";
 import { STOP_MS } from "../rest.ts";
 import { UID } from "../items.ts";
 import { successorOf } from "../peertargets.ts";
@@ -155,6 +155,7 @@ export function startAsks(d: AskOpsDeps) {
 					if (!session || !questions) return Promise.resolve({ ok: false, error: "ask-open needs a session and one to four questions of up to eight options" });
 					const mac = ask.mac === undefined ? undefined : askOf(ask.mac);
 					if (typeof mac === "string") return Promise.resolve({ ok: false, error: mac });
+					if (mac && !(questions.length === 1 && lends(questions[0]!.options[0]))) return Promise.resolve({ ok: false, error: "a question for his Mac has sb's own option that lends it first" });
 					const place = last ? seenIn(last.net).place(session) : undefined; // the net's name and place of the session, when the last reading has it
 					const rec = store.open({ kind: "boss", asker: { session, name: str(r.name, 128) ?? session.slice(0, 8), ...place }, subject: str(ask.subject, 2000) ?? questions[0]!.question, questions, ...(str(ask.toolCallId, 128) ? { toolCallId: ask.toolCallId as string } : {}), ...(item ? { item: { session, id: item, ...(typeof ask.itemUid === "string" && UID.test(ask.itemUid) && { uid: ask.itemUid }) } } : {}), ...(mac ? { mac } : {}) });
 					d.log("ask-open", { n: rec.n, kind: rec.kind });

@@ -20,7 +20,7 @@ export const TURN_USAGE = `usage: cli.mjs turn run --line NAME --what TEXT --est
        cli.mjs turn extend [ENTRY] --by 10m [--line NAME]
        cli.mjs turn attach [ENTRY] --to ENTRY [--line NAME]
        cli.mjs turn order ENTRY --before ENTRY [--line NAME]
-       cli.mjs turn lend --what TEXT --est 80m --words "HIS WORDS"   (the boss lent you his Mac in words)
+       cli.mjs turn lend --what TEXT --est 80m --words "HIS WHOLE MESSAGE"   (the boss lent you his Mac in his own words; TEXT names no customer or ticket)
        cli.mjs turn lend --by 30m | --until 16:00   (you need it longer)
        cli.mjs turn back   (you are done with it)
   Enter the line when the work is ready, whatever the hour: who is next starts when the one before ends. Work that needs other work

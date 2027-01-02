@@ -107,7 +107,7 @@ export function waitsFor(look: LineLook, id: string, other: string): boolean {
 }
 export interface LineLook { line: string; width: number; pause?: Pause; holders: Holder[]; /** In the order of the line. */ waiters: Waiter[]; /** The holds on heavy work that stand. */ holds?: HeavyHold[]; /** On a screen line, whom the boss's Mac is lent to (loan.ts). */ lent?: string }
 /** One ended run: what was said, and the awake time it took. */
-export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[]; todo?: string; top?: string }
+export interface Past { id: string; key: string; what: string; session: string; est: Est; cap: number; end: End; ms: number; at: number; /** What the program left running when its turn passed on. */ behind?: Left[]; carries?: string[]; todo?: string; top?: string; /** The boss stopped it. */ boss?: true }
 
 export interface Turn {
 	id: string; k: number; waitedMs: number;
@@ -475,7 +475,7 @@ export function openLine(d: LineDeps) {
 	/** Keeps a run's time; a run already there (its turn was freed as dead while it stood still) gets its own word. Only inside the step. */
 	function keep(e: Entry, end: End, ms: number, behind: readonly Left[] = []) {
 		try {
-			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(e.carries ? { carries: e.carries } : {}), ...(e.todo ? { todo: e.todo } : {}), ...(e.top ? { top: e.top } : {}), ...(behind.length ? { behind: [...behind] } : {}) }]);
+			const rows = trimPast([...past().filter((r) => r.id !== e.id), { id: e.id, key: e.key, what: e.what, session: e.session, est: e.est, cap: e.cap, end, ms: Math.max(0, Math.round(ms)), at: now(), ...(e.carries ? { carries: e.carries } : {}), ...(e.todo ? { todo: e.todo } : {}), ...(e.top ? { top: e.top } : {}), ...(e.stop !== undefined ? { boss: true as const } : {}), ...(behind.length ? { behind: [...behind] } : {}) }]);
 			publish(pastFile, dir, "history", { v: 1, ran: rows });
 		} catch { /* a time that cannot be kept holds no turn */ }
 	}
@@ -604,7 +604,7 @@ export function openLine(d: LineDeps) {
 				const s = step(() => {
 					const e = current(), yields = e?.yield && e.stop === undefined && how === "stopped", next = yields ? lookOf(scan(dir, waking())).waiters.find(canTake) : undefined;
 					if (yields) return makeWay(e, k, next); // it made way: its place stands
-					if (ms !== undefined) keep(body, how, ms, behind);
+					if (ms !== undefined) keep({ ...body, stop: e?.stop }, how, ms, behind);
 					if (e) remove(file);
 				});
 				if (!s) return undefined;

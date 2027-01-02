@@ -65,7 +65,7 @@ export function createPush(d: PushDeps) {
 		const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url"), url = new URL(sub.endpoint);
 		const claims = `${part({ typ: "JWT", alg: "ES256" })}.${part({ aud: url.origin, exp: Math.floor(d.now() / 1000) + 3600, sub: SUBJECT })}`;
 		const token = `${claims}.${sign("sha256", Buffer.from(claims), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
-		const headers = { Authorization: `vapid t=${token}, k=${publicOf(key)}`, TTL: String(Math.max(0, Math.floor(ttlMs / 1000))), Urgency: "high", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream" };
+		const headers = { Authorization: `vapid t=${token}, k=${publicOf(key)}`, TTL: String(Math.max(0, Math.floor(ttlMs / 1000))), Urgency: "high", Topic: "loan", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream" };
 		try {
 			const res = await post(url, { method: "POST", headers, body: new Uint8Array(encrypt(sub.keys, text)), redirect: "error", signal: AbortSignal.timeout(SLOW_MS) });
 			await res.body?.cancel();

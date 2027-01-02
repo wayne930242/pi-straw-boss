@@ -311,7 +311,11 @@ export async function startGui({ meter, slow, machines, rules, need, loan, push:
 				try { return void answer(parts.length === 1 ? machines.read() : machines.sent(parts[1]!, parts[3]!)); } catch { return void answer({ status: 500, body: { error: "internal", reason: "The request could not be handled." } }); }
 			}
 			if (req.method === "GET" && parts[0] === "need" && parts.length === 1) return void (need ? answer(need.read()) : fail(404));
-			if (req.method === "GET" && parts[0] === "push" && parts.length === 1) return void (!phones ? fail(404) : "device" in who && who.device ? answer(phones.read(who.device)) : answer({ status: 403, body: { error: "local_only", reason: UNPAIRED } }));
+			if (req.method === "GET" && parts[0] === "push" && parts.length === 1) {
+				if (!phones) return void fail(404);
+				if (!("device" in who && who.device)) return void answer({ status: 403, body: { error: "local_only", reason: UNPAIRED } });
+				try { return void answer(phones.read(who.device)); } catch { return void answer({ status: 500, body: { error: "internal", reason: "The request could not be handled." } }); } // the first read writes the key
+			}
 			if (SCOPES.includes(parts[0]!) && !(req.method === "GET" && parts[0] === "doc")) return void control(req, who.origin, parts, who.remote, "device" in who ? who.device : undefined).then(answer, () => answer({ status: 500, body: { error: "internal", reason: "The request could not be handled." } }));
 			// Which blocks of a unit's messages were answered (answered.ts): this computer's record, also for a box's unit, whose keys are this server's own.
 			if (req.method === "GET" && parts[0] === "answered" && parts.length === 2) return void answer(answeredOf(answered, parts[1]!));

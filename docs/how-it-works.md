@@ -1245,19 +1245,23 @@ An agent that needs the screen of the boss's computer borrows it, and sb itself 
 
 **Borrowing** takes his yes, with about how long and what for:
 
-- `call_tower` `why: blocked` with `boss: {question, options, mac: "80m screenshots of three pages"}`. The first option lends the Mac, whichever door he answers by.
-- A choice card (`tower_memory`) with the same `mac`. Its first option lends the Mac to the session in `from`. Such a card never goes to the boss's delegate.
-- He said it in the conversation: `cli.mjs turn lend --what "screenshots" --est 80m --words "his exact words"`. The server looks the words up in [what he typed there](#the-bosss-rules) in the last day; a short answer has to be all he said, and the same words lend the Mac once.
+- `call_tower` `why: blocked` with `boss: {question, mac: "80m screenshots of three pages"}`.
+- A choice card (`tower_memory`) with the same `mac`, for the session in `from`. Such a card never goes to the boss's delegate.
+- His own words: `cli.mjs turn lend --what "screenshots" --est 80m --words "his whole message"`. They count wherever he gave them to this session in the last hour: typed in the conversation, or as his own answer or reply to one of the two questions above. They have to be the whole message or answer, and lend the Mac once. An answer to a card that did not ask for the Mac lends nothing.
 
-What for is one line of at most 80 characters without a ticket, and a loan is for 12 hours at most. One session has the Mac at a time: one that gets his yes meanwhile begins when the loan before it ends. A yes for a session that is gone opens nothing.
+On both questions sb puts its own option first, 「可以，現在就用」 or "Yes, take it now", and that one alone lends the Mac, whichever door he answers by. The agent's options come after it; without any, sb adds 「現在不行」 or "Not now".
 
-**The end** comes from facts, never from idle time. It is looked at with the lines, and two looks in a row have to agree.
+What for is one line of at most 80 characters without a ticket or a customer (sb refuses what looks like a ticket), and a loan is for 12 hours at most. One session has the Mac at a time: one that gets his yes meanwhile begins when the loan before it ends. A yes for a session that is gone opens nothing.
 
-- `given-back`: the session ran `cli.mjs turn back`, and no turn of its own holds or waits for a screen line.
-- `turns-done`: its last turn on a screen line ended well, and none of its own waits. `failed`: that turn failed. `stopped`: it was stopped, or ended at its cap. A program left running is named.
-- `session-gone`: its pi ended or went on to another session. A main that sb put to sleep is not gone, and a handover takes the loan along.
+**The end** is looked at with the lines, and two looks in a row have to agree. The borrower keeps the Mac between its turns. When its last turn on a screen line has ended and none of its own is queued or offered, sb waits 5 minutes for the next one; then the loan ends as of the end of that last turn. A restart of sb does not start the wait again. It ends without the wait when the session gives the Mac back, is gone or is put to sleep, or when another agent's turn takes the screen.
 
-A subagent's turn counts for its main. The screen lines are those in `lines.screen` of `config.json`, `["mac-browser"]` without it. While somebody else's turn holds the screen or is next, the Mac is not free: the page says who uses it, and the time moves once that turn is done too.
+- `given-back`: the session ran `cli.mjs turn back`, and no turn of its own holds or waits for a screen line. Also when sb put it to sleep and it had taken no turn.
+- `turns-done`: its last turn ended well, or its own agent stopped it and nothing was left running. `failed`: that turn failed. `stopped`: the boss stopped it, it ended at its cap or died, or it was stopped and left something running. A program left running is named.
+- `session-gone`: its pi ended or went on to another session. A handover takes the loan along; with a successor announced, sb waits 5 minutes for it to appear.
+
+Each turn on a screen line tells its session in one line how the loan stands, at its start and at its end.
+
+A subagent's turn counts for its main. The screen lines are those in `lines.screen` of `config.json`, `["mac-browser"]` without it. While somebody else's turn holds the screen or is next, the Mac is not free: the page says who uses it, and the time moves once that turn is done too. So it is with a turn that starts after the end, the borrower's own included. A main that sleeps in line is next when sb wakes it for its turn, and not while the boss has it paused; a turn that waits for a hold, a booking or other work is not.
 
 **More time.** `cli.mjs turn lend --by 30m` or `--until 16:00` moves the expected end; the first one is kept beside it. Past the end without a word the page only shows it.
 

@@ -8,35 +8,39 @@ import type { LineReading } from "../lineboard.ts";
 import { type Free, borrowerText, type Kept, type LoanFile, loanFileOf, readLoan, screenLines } from "../loan.ts";
 import { checkLoan, SPAN_MAX } from "../loanask.ts";
 import { type Locale, localeOf } from "../locale.ts";
-import { lineageHead } from "../pool/lineage.ts";
-import { parkedRoles } from "../roles.ts";
-import { rotatedFrom } from "../rotationmarks.ts";
-import { readSaid, type SaidRow } from "../rules/said.ts";
+import { lineageOf } from "../pool/lineage.ts";
+import { fileId } from "../peertargets.ts";
+import { parkedRoles, readRecords } from "../roles.ts";
+import { mask } from "../rules/said.ts";
 import type { Began } from "../procs/proc.ts";
 import { sameLater } from "../startof.ts";
-import { type End, endOf, type Mine, nextOf, othersEnd } from "./loanfacts.ts";
+import { heirOfRotation } from "../transfer/fence.ts";
+import { standing } from "../waitparking.ts";
+import { type Words, wordsOf } from "./hiswords.ts";
+import { type End, endOf, type Mine, nextOf, othersEnd, REST_MS, runs } from "./loanfacts.ts";
 import { type LiveSession, liveOf } from "./linewatch.ts";
-import { writeJson } from "./record.ts";
+import { type Slot, writeJson } from "./record.ts";
 import type { Reply, Request } from "./socket.ts";
 import { inTestRun, refuse } from "./testguard.ts";
 import { cliCommand } from "./version.ts";
 
 // His computer on loan (docs/how-it-works.md, "Your Mac is lent"): sb says when he can have it back, whatever becomes of the agent. The primary server keeps the record (loan.ts) and alone changes it.
-// - His yes opens one: on a card with `mac` (waitpress.ts), in the dialog of `call_tower` (askops.ts), or in the conversation, where the words have to be in the witness of what he said (rules/said.ts). One that asks while another
-//   has the computer begins when that one ends.
-// - It ends by what happened (loanfacts.ts), looked at on the tick of the lines, and only while there is a loan. An end is taken once two looks in a row find it, so a command line that goes from one turn straight to the next is none.
+// - His yes opens one: on a card with `mac` (waitpress.ts), in the dialog of `call_tower` (askops.ts), or in his own words, which have to be all he said there (hiswords.ts). One that asks while another has the computer begins when that
+//   one ends.
+// - It ends by what happened (loanfacts.ts), looked at on the tick of the lines, and only while there is a loan: 5 minutes after the borrower's last turn, or at once when it gives back, is gone, or another uses the screen. An end is taken
+//   once two looks in a row find it. A turn that starts after the end makes the computer not free again.
 // - Each notice is written down with the change it tells of and goes out after it, so a restart in between loses none. The banner is struck off right before it shows and the push once it is taken: a push sent again over a crash has the
 //   same `at`, and the phone shows it once.
 
 export const FREE_MS = 24 * 3600_000;
 /** How long a session whose process was never known may be missing from the broker before it counts as gone; how long until a push that did not go out is tried again, which doubles each time up to the last. */
-const MISSING_MS = 60_000, RETRY_MS = 60_000, RETRY_MAX_MS = 15 * 60_000, USED_MAX = 50;
+const MISSING_MS = 60_000, SLEPT_MS = 60_000, WORDS_MS = 3600_000, RETRY_MS = 60_000, RETRY_MAX_MS = 15 * 60_000, USED_MAX = 50;
 export interface LoanDeps {
 	stateDir: string; now(): number; locale(): Locale; log(event: string, facts: Record<string, string | number | boolean>): void;
 	/** The live sessions; it throws while the broker is away. */ sessions(): Promise<LiveSession[]>;
-	/** Who holds now what `session` had: itself, or the last of those it handed over to. */ head(session: string): string;
-	/** Whether sb put this main to sleep: it comes back. */ asleep(session: string): boolean;
-	/** What he said in a session and the ones that rotated into it. */ said(session: string): SaidRow[];
+	/** Who holds now what `session` had: itself, or the last of those it handed over to, also one that has yet to appear. */ head(session: string): string;
+	/** Since when sb has this main asleep: it comes back; `held`: only when the boss lets it. */ asleep(session: string): { at: number; held?: true } | undefined;
+	/** What he said to a session and those it took over from, newest first (hiswords.ts). */ said(session: string, now: number): Words[];
 	alive(pid: number): boolean; startedLater(pid: number): Promise<string | undefined>;
 	/** A notice of this computer's own. */ banner?(title: string, text: string): void;
 	/** The command that runs this package's CLI. */ cli: string;
@@ -58,12 +62,12 @@ export function macBanner(title: string, text: string): void {
 	if (process.platform === "darwin") execFileExe("osascript", ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, text], { deadline: 10_000 }, () => {});
 }
 
-const view = ({ from: _f, span: _s, yes: _y, words: _w, pid: _p, started: _st, back: _b, ...l }: Kept): Loan => l;
+const view = ({ from: _f, span: _s, yes: _y, words: _w, pid: _p, started: _st, back: _b, lost: _l, ...l }: Kept): Loan => l;
 const plain = (text: string) => text.normalize("NFC").replace(/\s+/g, " ").trim();
 const bare = (text: string) => plain(text).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 
 export function createLoans(d: LoanDeps) {
-	let s: LoanFile = readLoan(d.stateDir), busy = false, sending = false, tryAt = 0, fails = 0, found: string | undefined, queue: Promise<unknown> = Promise.resolve();
+	let s: LoanFile = readLoan(d.stateDir), busy = false, sending = false, tryAt = 0, fails = 0, found: string | undefined, lookedAt: number | undefined, wokeAt: number | undefined, queue: Promise<unknown> = Promise.resolve();
 	const missing = new Map<string, number>();
 	const save = (next: LoanFile) => { const all = { ...next, used: next.used ?? s.used }; writeJson(loanFileOf(d.stateDir), all); s = all; };
 	/** One change after another: a look reads the sessions, and nothing is opened or moved under it. */
@@ -74,8 +78,8 @@ export function createLoans(d: LoanDeps) {
 	};
 	const same = (l: Kept, session: string) => d.head(l.who.session) === d.head(session);
 
-	/** Whether the session of a loan is gone; undefined when that cannot be told. What is new of it, its pi or the one it handed over to, goes into `at`. */
-	async function gone(l: Kept, list: readonly LiveSession[] | undefined): Promise<{ gone?: boolean; l: Kept }> {
+	/** Whether the session of a loan is gone; undefined when that cannot be told, `slept` while sb has it asleep. What is new of it, its pi or the one it handed over to, goes into `at`. */
+	async function gone(l: Kept, list: readonly LiveSession[] | undefined): Promise<{ gone?: boolean; slept?: number; l: Kept }> {
 		const id = d.head(l.who.session), there = list?.find((x) => x.id === id) ?? list?.find((x) => x.id === l.who.session);
 		if (there) {
 			missing.delete(l.id);
@@ -83,7 +87,9 @@ export function createLoans(d: LoanDeps) {
 			const { pid: _p, started: _s, ...rest } = l, started = there.pid === undefined ? undefined : await d.startedLater(there.pid);
 			return { gone: false, l: { ...rest, who: { session: there.id, name: there.name ?? l.who.name }, ...(there.pid === undefined ? {} : { pid: there.pid }), ...(started ? { started } : {}) } };
 		}
-		if (!list || d.asleep(id)) return { l };
+		if (!list) return { l };
+		const asleep = d.asleep(id);
+		if (asleep) return { slept: asleep.at, l };
 		if (l.pid !== undefined) {
 			const began: { pid: number } & Began = { pid: l.pid, ...(l.started ? { started: l.started } : {}) };
 			return { gone: !d.alive(l.pid) || list.some((x) => x.pid === l.pid) || (l.started !== undefined && (await sameLater(began, { startedLater: d.startedLater })) === false), l };
@@ -108,30 +114,47 @@ export function createLoans(d: LoanDeps) {
 			d.log("loan-opened", { how: "next" });
 			return save({ v: 1, loan: { ...now.l, since, until, planned: until }, then });
 		}
-		const next = nextOf(rows, mineOf(l)), ended = { at: e.at, how: e.how, ...(e.left ? { left: e.left } : {}) };
+		const next = nextOf(rows, mineOf(l), wakes), ended = { at: e.at, how: e.how, ...(e.left ? { left: e.left } : {}) };
 		if (next === undefined) return save({ v: 1, loan: { ...l, ended }, then: [], ...freeOf(l, e) });
-		save({ v: 1, loan: { ...l, ended: { ...ended, next: { name: nameOf(next, list) } } }, then: [] });
+		save({ v: 1, loan: { ...l, ended: { ...ended, next: whoOf(next, list) } }, then: [] });
 	}
-	const nameOf = (e: ReturnType<typeof nextOf>, list: readonly LiveSession[] | undefined) => e?.name ?? list?.find((x) => x.id === (e?.to ?? e?.session))?.name ?? e?.session.slice(0, 8) ?? "?";
+	const wakes = (e: { session: string; to?: string }) => ((z) => z !== undefined && !z.held)(d.asleep(d.head(e.to ?? e.session)));
+	/** Who uses the screen, as the page names it; `session` where it is there to be opened. */
+	const whoOf = (e: ReturnType<typeof nextOf>, list: readonly LiveSession[] | undefined) => {
+		const there = e ? list?.find((x) => x.id === (e.to ?? e.session)) ?? list?.find((x) => x.id === d.head(e.to ?? e.session)) : undefined;
+		return { name: e?.name ?? there?.name ?? e?.session.slice(0, 8) ?? "?", ...(there ? { session: there.id } : {}) };
+	};
 
 	async function look(all: readonly LineReading[]): Promise<void> {
 		const l = s.loan;
-		if (!l || (l.ended && !l.ended.next)) return;
-		const names = screenLines(d.stateDir), rows = all.filter((r) => names.includes(r.look.line)), list = await d.sessions().catch(() => undefined);
+		if (!l) return;
+		const names = screenLines(d.stateDir), rows = all.filter((r) => names.includes(r.look.line)), again = l.ended && !l.ended.next ? runs(rows) : undefined, at = d.now();
+		if (l.ended && !l.ended.next && !again) return;
+		const list = await d.sessions().catch(() => undefined);
+		if (l.ended && again) { // somebody started a turn since, and what was still to be said is no longer true
+			const { mac: _m, phone: _p, to: _t, ...rest } = s;
+			found = undefined;
+			return save({ ...rest, loan: { ...l, ended: { ...l.ended, next: whoOf(again, list) } } });
+		}
+		if (lookedAt !== undefined && at - lookedAt > SLEPT_MS) wokeAt = at;
+		lookedAt = at;
 		/** Whether the look before this one found the same. */
 		const twice = (what: string) => { const was = found === what; found = what; return was; };
 		if (l.ended) {
-			const mine: Mine = () => false, next = nextOf(rows, mine); // the loan is over: its borrower is one of the others now
-			if (next !== undefined) { found = undefined; const name = nameOf(next, list); if (name !== l.ended.next!.name) save({ ...s, loan: { ...l, ended: { ...l.ended, next: { name } } } }); return; }
+			const mine: Mine = () => false, next = nextOf(rows, mine, wakes); // the loan is over: its borrower is one of the others now
+			if (next !== undefined) { found = undefined; const who = whoOf(next, list), was = l.ended.next!; if (who.name !== was.name || (who.session ?? was.session) !== was.session) save({ ...s, loan: { ...l, ended: { ...l.ended, next: who } } }); return; }
 			if (!twice(`${l.id}:free`)) return;
 			const { next: _n, ...was } = l.ended, ended = { ...was, at: othersEnd(rows, mine, l.ended.at) ?? d.now() };
 			return save({ ...s, loan: { ...l, ended }, ...freeOf(l, ended) });
 		}
 		const state = await gone(l, list);
+		if (state.gone !== undefined && state.gone !== (state.l.lost !== undefined)) state.l = { ...state.l, lost: state.gone ? at : undefined };
 		if (state.l !== l) save({ ...s, loan: state.l });
-		const end = endOf(state.l, rows, mineOf(state.l), state.gone === true, d.now());
+		// With a successor announced, as a rotation does before the new session is there, it is not gone yet.
+		const k = state.l, goneAt = state.gone && (d.head(k.who.session) === k.who.session || at - k.lost! >= REST_MS) ? k.lost : undefined;
+		const end = endOf(k, rows, mineOf(k), { now: at, gone: goneAt, slept: state.slept !== undefined && state.slept > k.from ? state.slept : undefined, since: wokeAt });
 		if (!end) { found = undefined; return; }
-		if (twice(`${l.id}:${end.how}`)) await finish(state.l, end, rows, list);
+		if (twice(`${l.id}:${end.how}`)) await finish(k, end, rows, list);
 	}
 
 	/** A newer push starts its own tries. */
@@ -147,19 +170,19 @@ export function createLoans(d: LoanDeps) {
 		if (!d.push || ttl <= 0) return done([]);
 		if (d.ready?.() === false) return;
 		sending = true;
-		void d.push(p, ttl, s.to).then(done, (error: Error) => { again(); d.log("error", { code: "loan-push", text: error.message.slice(0, 200) }); }).finally(() => { sending = false; });
+		void d.push(p, ttl, s.to).then(done).catch((error: Error) => { again(); d.log("error", { code: "loan-push", text: error.message.slice(0, 200) }); }).finally(() => { sending = false; });
 	}
 
 	/** Opens a loan for a session that lives, or puts it behind the one that stands. The same yes opens one. */
 	async function open(who: Asker, ask: { what: string; span: number }, yes: string, words?: string): Promise<string | undefined> {
 		const list = await d.sessions().catch(() => undefined), id = d.head(who.session), there = list?.find((x) => x.id === id);
-		if (list && !there) return void d.log("loan-refused", { why: "session-gone" }); // his yes came too late: nobody uses it
+		if (list && !there && !d.asleep(id)) return void d.log("loan-refused", { why: "session-gone" }); // his yes came too late: nobody uses it
 		if (s.used?.includes(yes)) return borrowerText(s, id, d.now());
 		const started = there?.pid === undefined ? undefined : await d.startedLater(there.pid), at = d.now(), until = at + ask.span, now = s.loan && (!s.loan.ended || s.loan.ended.next) ? s.loan : undefined;
 		const used = [...(s.used ?? []), yes].slice(-USED_MAX);
 		const l: Kept = { id: randomBytes(8).toString("hex"), who: { session: id, name: there?.name ?? who.name ?? id.slice(0, 8) }, what: ask.what, since: at, planned: until, until, from: at, span: ask.span, yes, ...(words ? { words } : {}), ...(there?.pid === undefined ? {} : { pid: there.pid }), ...(started ? { started } : {}) };
 		if (now && !now.ended && !same(now, id)) save({ ...s, used, then: [...s.then.filter((x) => !same(x, id)), l] });
-		else if (now && !now.ended) save({ ...s, used, loan: { ...now, back: undefined, what: l.what, until, later: at, yes, ...(words ? { words } : {}) } }); // he lent it to the same session again: one loan, its end moved
+		else if (now && !now.ended) save({ ...s, used, loan: { ...now, back: undefined, from: at, what: l.what, until, later: at, yes, ...(words ? { words } : {}) } }); // he lent it to the same session again: one loan, its end moved
 		else save({ v: 1, used, loan: l, then: [] }); // what was still to be said of an earlier one is no longer true
 		found = undefined;
 		forget();
@@ -190,12 +213,13 @@ export function createLoans(d: LoanDeps) {
 		save({ ...s, then: s.then.filter((x) => !same(x, session)) });
 		return "You no longer wait for his Mac.";
 	}
-	/** His words as a session quotes them, in the witness of the last day: whole clauses, since 「可以用」 stands in 「不可以用」 too, and a short answer has to be all he said there. */
-	function witness(session: string, words: string): SaidRow | undefined {
-		const quote = bare(words), from = d.now() - FREE_MS;
-		if (quote === "") return undefined;
-		const clause = new RegExp(`(?:^|[\\p{P}\\s])${quote.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[\\p{P}\\s])`, "u");
-		return d.said(session).filter((r) => r.at >= from && (Array.from(quote).length < 4 ? bare(r.text) === quote : clause.test(plain(r.text)))).at(-1);
+	/** The one thing he said that these words are, whole; or why they lend nothing. */
+	function witness(session: string, words: string): Words | string {
+		const quote = bare(mask(words)), from = d.now() - WORDS_MS, rows = quote === "" ? [] : d.said(session, d.now()).filter((r) => r.at >= from), whole = rows.filter((r) => bare(r.text) === quote);
+		const yes = whole.find((r) => r.via === "typed" || r.mac), ask = "or ask him with call_tower boss.mac";
+		if (yes) return yes;
+		if (whole.length) return `that was his answer to a card that did not ask for his Mac: ${ask}`;
+		return rows.some((r) => plain(r.text).includes(quote)) ? `that is only a part of what he said: give his whole message or answer, ${ask}` : `that is not what he said to you in the last hour: give his whole message or answer exactly, ${ask}`;
 	}
 
 	const say = <T extends string | undefined>(text: T): T => (text === undefined ? text : withCli(text, d.cli)) as T;
@@ -228,8 +252,8 @@ export function createLoans(d: LoanDeps) {
 				const ask = checkLoan(r.what, typeof r.span === "number" ? r.span : undefined);
 				if (typeof ask === "string") return { ok: false, error: ask };
 				const row = witness(session, r.words);
-				if (!row) return { ok: false, error: "those words are not among what he said to you in the last day: quote whole clauses exactly, a short answer entire, or ask him" };
-				const yes = `said:${row.id}`;
+				if (typeof row === "string") return { ok: false, error: row };
+				const yes = `said:${row.row}`;
 				if (s.used?.includes(yes) && ![s.loan, ...s.then].some((l) => l?.yes === yes && !l.ended)) return { ok: false, error: "those words lent you his Mac before, and that loan is over: ask him again" };
 				const text = await open({ session }, ask, yes, row.text.slice(0, 300));
 				return text ? { ok: true, text } : { ok: false, error: "the sb server does not see your session on intercom" };
@@ -240,10 +264,12 @@ export function createLoans(d: LoanDeps) {
 }
 export type Loans = ReturnType<typeof createLoans>;
 
-export interface StartLoans extends Pick<LoanDeps, "stateDir" | "now" | "log" | "alive" | "startedLater" | "push" | "ready"> { env: NodeJS.ProcessEnv; /** The broker's list. */ sessions(): Promise<Session[]> }
+export interface StartLoans extends Pick<LoanDeps, "now" | "log" | "alive" | "startedLater" | "push" | "ready"> { slot: Slot; env: NodeJS.ProcessEnv; /** The broker's list. */ sessions(): Promise<Session[]> }
 /** The loans of this computer, as the primary server keeps them. */
-export const startLoans = ({ env, sessions, ...o }: StartLoans & Partial<Omit<LoanDeps, keyof StartLoans>>) => createLoans({
-	locale: () => localeOf(env, o.stateDir), head: (id) => lineageHead(o.stateDir, id), asleep: (id) => parkedRoles(o.stateDir, o.now()).some((r) => r.park.session === id && (!r.park.failed || Boolean(r.park.byBoss))),
-	said: (id) => [id, ...rotatedFrom(o.stateDir, id)].flatMap((x) => readSaid(o.stateDir, x)).sort((a, b) => a.at - b.at), banner: macBanner, cli: cliCommand(),
+export const startLoans = ({ slot, env, sessions, ...o }: StartLoans & Partial<Omit<LoanDeps, keyof StartLoans>>) => createLoans({
+	stateDir: slot.stateDir, locale: () => localeOf(env, slot.stateDir),
+	head: (id) => { const memo: { records?: ReturnType<typeof readRecords> } = {}, head = lineageOf(slot.stateDir, id, memo).at(-1)!; return heirOfRotation(slot.stateDir, memo.records?.find((r) => fileId(r.record.file) === head)?.record.file) ?? head; },
+	asleep: (id) => { const r = parkedRoles(slot.stateDir, o.now()).find((r) => r.park.session === id && (!r.park.failed || r.park.byBoss)); return r && { at: r.ended.at, ...(standing(r.park) ? { held: true as const } : {}) }; },
+	said: (id, now) => wordsOf(slot, id, now), banner: macBanner, cli: cliCommand(),
 	...o, sessions: async () => (await sessions()).map(liveOf),
 });

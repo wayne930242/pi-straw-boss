@@ -35,7 +35,7 @@ export interface AskRecord {
 	told?: { status: "waiting" | "delivered" | "gone"; batch: string; at: number; fails?: number };
 	/** When his answer to a need card that covers an act ended (autoround.ts `standing`): with the night it was given for, or a day after it. */
 	over?: number;
-	/** He is asked for his computer: what for, and for how long (loan.ts). The first option lends it. */
+	/** He is asked for his computer: what for, and for how long (loan.ts). The first option, sb's own, lends it. */
 	mac?: { what: string; span: number };
 }
 /** A question the store owns (`ask-open`). */

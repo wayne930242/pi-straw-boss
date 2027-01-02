@@ -146,11 +146,13 @@ An agent whose command reaches its limit is also warned five minutes before it s
 
 ### When an agent borrows your Mac
 
-An agent that needs your screen asks you first, with what for and about how long. Once you say yes, the page shows that your Mac is lent, to whom and until about when.
+An agent that needs your screen asks you first, with what for and about how long. Press **Yes, take it now** to lend it; no other option does. You can also answer in your own words. Once you say yes, the page shows that your Mac is lent, to whom and until about when.
 
 sb tells you when you can have it back, even if the agent failed or is gone: on the page, as a notice on the Mac, and on your paired Android phone. Turn phone notices on from the page on that phone. If the agent needs longer, your phone hears the new time.
 
-If the agent was stopped or ended early, the notice says that the Mac may not be tidy. While another agent uses the screen next, the page says so and no notice comes until that one is done too.
+The agent keeps your Mac between two pieces of work, so the notice comes about 5 minutes after the last one, or at once when the agent gives the Mac back.
+
+If you stopped the agent, or its work failed, the notice says that the Mac may not be tidy. While another agent uses the screen next, the page says so and no notice comes until that one is done too.
 Notices never name an agent, a customer or a ticket. [Your Mac is lent](/pi-straw-boss/docs/reference/how-it-works/how-it-works/#your-mac-is-lent) has the rules.
 
 ## Opening and closing
