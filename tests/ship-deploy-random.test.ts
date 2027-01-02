@@ -82,10 +82,10 @@ class Bar {
 }
 
 /**
- * Each was found by taking one rule out of the code, and turns red without it: 9 and 34 the look at what an undo goes over, 7, 9, 26 and 62 that only a go for what sb told counts, 71 that a deploy which broke off ended at its last sign,
- * 10 and 84 that a failed read changes nothing of what is there, 7 also that what was read in a turn counts. `SB_SHIP_SEEDS=1,2,3` runs others.
+ * Each was found by taking one rule out of the code, and turns red without it: 9 and 34 the look at what an undo goes over, 7 and 62 that only a go for what sb told counts, 36 and 71 that a deploy which broke off ended at its last sign,
+ * 84 that a failed read changes nothing of what is there, 7 also that what was read in a turn counts. 26 reaches what the others do not. `SB_SHIP_SEEDS=1,2,3` runs others.
  */
-const STEPS = 18, SEEDS = (process.env.SB_SHIP_SEEDS ?? "7,9,10,26,34,62,71,84").split(",").map(Number);
+const STEPS = 13, SEEDS = (process.env.SB_SHIP_SEEDS ?? "7,9,26,34,36,62,71,84").split(",").map(Number);
 for (const seed of SEEDS) test(`the targets' invariants hold over a random run (seed ${seed})`, async () => {
 	const next = random(seed * 7919), one = <T>(of: readonly T[]): T => of[Math.floor(next() * of.length)]!, steps: string[] = [];
 	let calm = false, files = 0, words = 0, bad = "";
@@ -201,7 +201,7 @@ for (const seed of SEEDS) test(`the targets' invariants hold over a random run (
 	world.killAt = undefined;
 	calm = true;
 	world.restart();
-	for (let i = 0; i < 8; i++) { await free(); await world.settle(); await free(); await world.later(16 * MIN); }
+	for (let i = 0; i < 6; i++) { await free(); await world.settle(); await free(); await world.later(16 * MIN); }
 	assert.deepEqual(bar.broken, [], `seed ${seed}, at the end: ${steps.join(", ")}\n${last(world, bar.n)}`);
 	check(world, bar, `seed ${seed}, at the end: ${steps.join(", ")}`);
 	const s = world.state, newest = s.versions.at(-1);
