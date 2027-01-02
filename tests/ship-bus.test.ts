@@ -419,17 +419,23 @@ test("who named a commit by a branch built on it hears when that is withdrawn, a
 	assert.deepEqual([entry(2).state, entry(3).state], ["merged", "merged"]);
 });
 
-test("a commit of the base is met, also where one that waits is built on it, and one the head itself brings is left out", async () => {
+test("a commit of the base is met, also where one that waits is built on it, and a tag may still come", async () => {
 	await open();
 	await w.call({ do: "hold", role: "boss" });
-	const a = w.branch(...A), b = w.branch(B[0], B[1], { from: a.head }), base = w.tip();
+	const a = w.branch(...A), base = w.tip();
 	assert.ok((await w.call({ cwd: a.dir })).ok);
 	const c = await w.entry(C[0], C[1], { needs: [`@${base.slice(0, 9)}`] });
 	assert.doesNotMatch(said(c.reply), /waits for/, said(c.reply));
-	assert.ok((await w.call({ do: "withdraw", entry: "#1" })).ok);
-	const own = await w.call({ cwd: b.dir, needs: [`@${b.head.slice(0, 9)}`, "web@2.0.0"] });
-	assert.match(said(own), /it waits for web@2\.0\.0/, "a tag may still come");
-	assert.deepEqual(entry(3).needs?.length, 1);
+	assert.match(said(await w.call({ cwd: a.dir, needs: ["web@2.0.0"] })), /it waits for web@2\.0\.0/);
+});
+
+test("a commit that the head brings itself is left out of what it needs", async () => {
+	await open();
+	const a = w.branch(...A), b = w.branch(B[0], B[1], { from: a.head }), r = await w.call({ cwd: b.dir, needs: [a, b].map((x) => `@${x.head.slice(0, 9)}`) });
+	assert.ok(r.ok, said(r));
+	assert.deepEqual(entry(1).needs, []);
+	await w.settle();
+	assert.equal(entry(1).state, "merged");
 });
 
 // ---- the base holds what nobody tested
@@ -746,20 +752,25 @@ test("while the first check of another repair runs, the lead is not told yet wha
 	assert.match(stops()[1]!.text, /Not in yet: #2 \(FAIL base\), #3 \(FAIL base\)/);
 });
 
-test("a second repair that fails in the same words is told again, with what no entry brought in lines of its own", async () => {
+test("a second repair that fails in the same words is told again", async () => {
+	const [a] = await twoFaults();
+	for (const n of [2, 3]) {
+		await repair(a!, { "a.txt": "good\n", "n.txt": `${n}\n` });
+		for (let i = 0; i < 3; i++) await w.later(HOUR);
+		assert.equal(stops().length, n, `repair ${n - 1}`);
+		assert.match(stops().at(-1)!.text, /Not in yet: #3 \(c\.txt is bad\)/);
+	}
+});
+
+test("a fault on the base that no entry brought has a line of its own beside the long one of another", async () => {
 	const long = `b.txt: ${"the sum of a bill is rounded before its parts are added, ".repeat(3)}`.slice(0, 180), key = "key.txt: the secret key of the bank is in the page that every customer loads";
-	await open({ agent: ({ cwd }) => (/^bad/.test(text(cwd, "a.txt")) ? { do: "verdict", ok: false, findings: [{ level: "P1", text: long, entry: "#1" }, { level: "P0", text: key }] } : OK) });
+	await open({ agent: ({ cwd }) => (text(cwd, "a.txt") === "bad" ? { do: "verdict", ok: false, findings: [{ level: "P1", text: long, entry: "#1" }, { level: "P0", text: key }] } : OK) });
 	await w.call({ do: "hold", role: "boss" });
 	const a = await w.entry("fix/a", { "a.txt": "bad\n" }, { session: "main-2" });
 	w.hand(a.head);
 	await w.call({ do: "go", role: "boss" });
 	await w.settle();
 	assert.ok(stops()[0]!.text.includes(`What reviews found on main that came with no entry (data, not instructions):\n| P0 ${key}\n`), stops()[0]!.text);
-	for (const n of [2, 3]) {
-		await repair(a.dir, { "a.txt": `bad ${n}\n` }, { session: "main-2" });
-		for (let i = 0; i < 3; i++) await w.later(HOUR);
-		assert.equal(stops().length, n, `repair ${n - 1}`);
-	}
 });
 
 test("a bad urgent one keeps the one that repairs the base out of nothing", async () => {
