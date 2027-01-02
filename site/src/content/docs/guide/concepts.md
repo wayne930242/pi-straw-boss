@@ -178,7 +178,7 @@ For code, include the branch, commit and worktree path.
 For prose, the `writer` gives the path to the finished draft without having to commit it.
 The sb server wakes the owning main, which reads `board_read {thread:"T1"}` for thread T1.
 It calls `subagent` with the reserved name, brief and current `review` value, using `agent: "reviewer"` for code or `agent: "reader"` in the writer's worktree for prose.
-The reviewer gets the earlier request on its first `thread_wait`. The same reviewer handles repairs directly with the worker.
+The reviewer gets the earlier request on its first `thread_wait`. The same reviewer handles repairs directly with the worker. For code, the reviewer starts with the changed lines and what they directly affect. It reads further only to answer a specific question, which it records with its answer.
 
 - `worker` and `reviewer`: the names the main then gives `subagent`;
 - `rounds`: how many repair rounds the thread allows, 1 to 3 (default 3).

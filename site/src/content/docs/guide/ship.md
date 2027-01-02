@@ -25,13 +25,15 @@ The computer that runs the sb server needs git 2.38 or newer.
 2. It calls `ship`. sb finds the branch from the todo in progress, or from the folder, and answers with the entry's number.
 
 A later commit takes the place of the one that waits.
+To hand in a branch from a different repository, give `repo` its project name or full folder path. If more than one project has that name, sb asks for the full path. When a main has more than 200 todos, sb keeps unfinished items ahead of completed ones when looking up its work.
+
 A small repair after a review needs no second one, unless it touches such a part itself: sb tells its own reader which lines are new.
 
 Everything that is ready leaves together.
 Two things change that:
 
 - `alone` is for a change that nothing can undo, such as a dropped column. It is merged by itself, and sb proposes it when it sees one.
-- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. In another repository it waits until that one is live, where the repository has places to deploy to; for a version or commit that is merged already, the base is enough. A commit counts as the entry whose branch has it, also when the branch has grown since. If neither an entry nor the base has it, the call is refused: ship that branch first. A tag may still come later, but one of 7 or more digits alone reads like a commit and has to be there first. A circle is refused. `needs: []` takes it back.
+- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. In another repository it waits until that one is live, where the repository has places to deploy to; for a version or commit that is merged already, the base is enough. A commit counts as the entry whose branch has it, also when the branch has grown since. If neither an entry nor the base has it, the call is refused: ship that branch first. A tag may still come later, but one of 7 or more digits alone reads like a commit and has to be there first. A circle is refused. `needs: []` takes it back. If two ship lists have the same name, sb asks you to use the key shown beside the name in `ship list`.
 
 ## What sb does
 
