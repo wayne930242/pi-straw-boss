@@ -31,7 +31,7 @@ Everything that is ready leaves together.
 Two things change that:
 
 - `alone` is for a change that nothing can undo, such as a dropped column. It is merged by itself, and sb proposes it when it sees one.
-- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A commit that is shipped, before or after, counts as that entry. A circle is refused. `needs: []` takes it back.
+- `needs` names what has to be there first: `#12` for another entry, `web` for your newest entry in another repository, or `web@1.4.0` for a version or commit. The entry waits, and follows the one it needs when that is repaired. A commit counts as the entry whose branch has it, whether that is shipped before or after, and also when the branch has grown since. A circle is refused. `needs: []` takes it back.
 
 ## What sb does
 

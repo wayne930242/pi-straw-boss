@@ -119,7 +119,7 @@ Each has `v: 1`, `n`, `at`, `by` (`session:<id>`, `device:<id>`, `boss` or `sb`)
 | `ev` | Fields | Written when |
 |---|---|---|
 | `ready` | `entry, after[]?, branch, head, base, title, tickets[], owner {session, workspace?, todo?, device?}, files, lines, tier, tierWhy, seen {todo?, review?, of?, lines?}, undo?, alone?, needs[], note?, urgent?` | `ship` ready was accepted |
-| `set` | `entry` and the fields changed | ready again on the same head, with a field |
+| `set` | `entry` and the fields changed | ready again on the same head, with a field; or `needs`, where an entry came that brings a commit this one waits for. In one repository that is one write with the `ready`; in another it follows, and the same call again makes up for one that a crash left out |
 | `lacks` | `entry, need, name, why?` | what this entry needs got off; its owner is told, once for each |
 | `gone` | `entry`, `other` | the owner withdrew it, or with `other` the lead, the tower or the boss did, and the owner is told. A newer head needs no event of its own: its `ready` puts the older one out, so a crash cannot leave two |
 | `join` | `join, version, base, entries[], settings` | the lane starts; the settings are frozen in it |
@@ -221,7 +221,7 @@ The four fields only the agent can know:
 |---|---|
 | `undo` | one line, when going back to the version before is not enough |
 | `alone` | nothing undoes this; it gets a version of its own. `false` corrects sb's proposal and needs `undo` |
-| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag. A commit, in 7 to 40 digits, is the entry it is or will be shipped as: it is followed to its repair, its return is told, and a circle is refused at whichever of the two comes second |
+| `needs` | what must be there first: `#12` in this repository; `web` for the owner's newest entry in that repository; `web@<sha>`, or `web@1.4.0` for a tag. A commit, in 7 to 40 digits, is the entry that brings it, as its head or in its history, unless the base holds it. Where that entry is shipped later, sb writes it into the need then (`set`). So it is followed to its repair, its return is told, and a circle is refused at whichever of the two comes second |
 | `urgent` | the reason, in one line |
 
 `note` is one line for the list and the plan.
@@ -614,7 +614,7 @@ New code is in `src/ship/`. Each slice runs `npm run check:fast` and its tests, 
 - **The lane** changes where it took one entry for granted: a joined head is made from the base the join knows, so that a joiner's answer fits each later pass; an entry that gets off ends the gate that runs; and another tree starts a join of the tip by itself instead of a stop.
 - **Until slice 4** a need in another repository counts once that is merged and tested there. One on a repository with a first target of its own is refused, since sb cannot yet tell when that is live.
 - **Another tree with a P0 or P1** stops the lane until the repair is merged, see [Red](#red).
-- Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; `needs`, its circle, and one whose entry was replaced; a repaired head; another tree with a P0; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model a conflict sends the later entry back and a red one stops the lane; several merged by hand, also under a `merge` and while one gets off; two repairs that need each other, and a bad one beside a good one; a circle by commit, whichever comes second; a server killed while one gets off beside a fault on the base).
+- Tests first: `tests/ship-bus.test.ts` (everything ready leaves together; `alone`; `needs`, its circle, and one whose entry was replaced; a repaired head; another tree with a P0; urgent stops a gate; a red one gets off and the rest merges; a read cut off, then the whole diff again; the base red before anybody is blamed; a second run green; tracked files changed; a joiner that touches other files; without any model a conflict sends the later entry back and a red one stops the lane; several merged by hand, also under a `merge` and while one gets off; two repairs that need each other, and a bad one beside a good one; a circle by commit, whichever comes second, also with more commits on the branch; a server killed while one gets off beside a fault on the base).
 
 **4. Deploys.** About 750 lines. After 2.
 

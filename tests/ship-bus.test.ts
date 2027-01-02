@@ -393,6 +393,36 @@ test("who waits for a commit hears when its entry comes back, also where that wa
 	assert.deepEqual(w.told.filter((t) => /waits for #2, which came back/.test(t.text)).map((t) => t.to), ["main-2"]);
 });
 
+/** Who waits in the second repository, and for what. */
+const there = () => w.ship.views().find((v) => v.repo === "api")!.entries.map((e) => `#${e.place} ${e.state} ${e.waits ?? ""}`.trim()).join();
+test("a commit that is needed is its branch also after more commits: the circle is refused, and its return is told", async () => {
+	await open({ agent: ({ brief }) => (/fix\/b /.test(brief) ? P1(1, "wrong") : OK) });
+	const dir = await api(), b = w.branch(B[0], B[1]), needs = [`web@${b.head.slice(0, 9)}`];
+	assert.ok((await w.call({ cwd: dir, session: "main-2", needs })).ok);
+	commit(b.dir, { "b.txt": "three\n" });
+	assert.match(said(await w.call({ cwd: b.dir, needs: ["api #1"] })), /^This needs api #1, and api #1 needs this\./);
+	w.killAt = (e) => e.ev === "ready";
+	assert.equal((await w.call({ cwd: b.dir })).ok, false, "the server goes between the two lists");
+	w.restart();
+	assert.ok((await w.call({ cwd: b.dir })).ok);
+	assert.equal(there(), "#1 ready web #1");
+	await w.settle();
+	assert.deepEqual([states(), there()], ["#1 back:read", "#1 ready web #1"]);
+	assert.deepEqual(w.told.filter((t) => /waits for web #1, which came back/.test(t.text)).map((t) => t.to), ["main-2"]);
+});
+
+test("a commit in the history of one that waits is that one, and a commit of the base is nobody's", async () => {
+	await open();
+	await w.call({ do: "hold", role: "boss" });
+	const dir = await api(), base = w.tip(), b = w.branch(B[0], B[1]);
+	commit(b.dir, { "b.txt": "three\n" });
+	assert.ok((await w.call({ cwd: dir, needs: [`web@${base.slice(0, 9)}`] })).ok);
+	assert.ok((await w.call({ cwd: b.dir })).ok);
+	assert.equal(there(), "#1 ready", "it is met");
+	assert.match(said(await w.call({ cwd: dir, needs: [`web@${b.head.slice(0, 9)}`] })), /it waits for web #1/);
+	assert.match(said(await w.call({ cwd: b.dir, needs: ["api #1"] })), /^This needs api #1, and api #1 needs this\./);
+});
+
 // ---- the base holds what nobody tested
 const ODD = `git config user.name bot && git config user.email bot@acme.example && git checkout -q --detach origin/main && git merge -q --no-ff --no-commit "$SHIP_COMMIT" && { test ! -f odd || { echo more > b.txt && git add b.txt; }; } && git commit -qm both && git push -q origin HEAD:refs/heads/main`;
 const odd = (agent: (tab: Tab) => Act) => open({ ship: { gate: "test", merge: ODD }, play: (c) => (c === ODD ? "real" : { code: 0 }), agent });
