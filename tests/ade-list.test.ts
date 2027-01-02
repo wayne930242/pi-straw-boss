@@ -139,8 +139,12 @@ test("done is news: the word goes once he has opened it, or ten minutes after; t
 
 test("the agent he is on is marked, and a subagent he is on is never folded away", () => {
 	const net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [unit("tests", "working", { role: "subagent" })] })])] });
-	assert.deepEqual(below(net, { here: "tests" }), ["# HARBOR open", "billing [busy] open", "  tests [busy] <"]);
-	assert.deepEqual(below(net, { here: "tests", flips: new Set(["p:harbor"]) }), ["# HARBOR shut"], "a project he folded stays folded");
+	assert.deepEqual(below(net, { here: "tests" }), ["# HARBOR open", "billing [busy] shut", "  tests [busy] <"]);
+	assert.deepEqual(below(net, { here: "tests", flips: new Set(["p:harbor"]) }), ["# HARBOR shut", "billing [busy]", "  tests [busy] <"], "in a shut project it stands alone, under its agent");
+	assert.deepEqual(below(net, { here: "billing", flips: new Set(["p:harbor", "a:billing"]) }), ["# HARBOR shut", "billing [busy] <"]);
+	assert.deepEqual(below(net, { here: "else", flips: new Set(["p:harbor"]) }), ["# HARBOR shut"]);
+	const shells = known({ bases: [base("harbor", [unit("billing", "working")])], plain: plains("harbor", 5) });
+	assert.deepEqual(below(shells, { here: "harbor-p3" }).slice(2).map((l) => l.replace(/ \[term\]/, "")), [`${m.ade_terms({ n: "5" })} shut`, "shell 3 <"], "and a terminal under the line of them");
 });
 
 test("more than three plain terminals are one line until it is opened", () => {
@@ -207,39 +211,24 @@ test("where ADE opens: the agent he was on, else the one that waits, else the fi
 	assert.equal(startAt({ bases: [] }, { at: 0 }), undefined);
 });
 
-test("a fold that stands open for the one he is on shuts when he presses it, and opens for the next one he goes to", () => {
-	const kid = (key: string) => unit(key, "working", { role: "subagent" }), net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [kid("tests"), kid("docs")] })])] });
-	for (const flips of [[], ["a:billing"]]) {
-		const w = drawn(net, { here: "tests", flips }), turn = () => w.rows()[1]!.querySelector(".ade-turn")!.click();
-		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"]);
-		turn();
-		assert.deepEqual(w.texts(), ["HARBOR", "billing"], `it shuts, whatever he turned before: ${flips.join()}`);
-		turn();
-		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"]);
-		turn();
-		w.list.draw(net, "docs");
-		assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs"], "another one in it");
-		w.list.draw(net, "billing");
-		assert.deepEqual(w.texts(), ["HARBOR", "billing"], "none of them: as he left it");
-	}
-	const other = drawn(net, { here: "tests" }), turn = () => other.rows()[1]!.querySelector(".ade-turn")!.click();
+test("a fold shuts also while he is on one of its rows, and shows that one alone; where he goes opens and shuts nothing", () => {
+	const kid = (key: string) => unit(key, "working", { role: "subagent" }), net = known({ bases: [base("harbor", [unit("billing", "working", { subs: [kid("tests"), kid("docs"), kid("notes")] })])] });
+	const w = drawn(net, { here: "tests", flips: ["a:billing"] }), turn = () => w.rows()[1]!.querySelector(".ade-turn")!.click(), count = () => w.rows()[1]!.querySelector(".ade-kids")!.textContent;
+	assert.deepEqual([w.texts(), count()], [["HARBOR", "billing", "tests", "docs", "notes"], ""]);
 	turn();
-	other.list.draw(net, "billing");
+	assert.deepEqual([w.texts(), count()], [["HARBOR", "billing", "tests"], "+2"], "the one he reads stays, the others are counted");
+	w.list.draw(net, "docs");
+	assert.deepEqual(w.texts(), ["HARBOR", "billing", "docs"], "another one in it: that one instead, and it stays shut");
+	w.list.draw(net, "billing");
+	assert.deepEqual([w.texts(), count()], [["HARBOR", "billing"], "+3"], "none of them");
 	turn();
-	other.list.draw(net, "tests");
-	assert.deepEqual(other.texts(), ["HARBOR", "billing", "tests", "docs"], "once he opens it himself it is open for that one too");
-	turn();
-	other.list.draw(net, "docs");
-	turn();
-	assert.deepEqual(other.texts(), ["HARBOR", "billing"], "shut for both");
-	turn();
-	other.list.draw(net, "tests");
-	assert.deepEqual(other.texts(), ["HARBOR", "billing", "tests", "docs"], "opened while he is on one of its rows, it is open for the other too");
-	const gone = { session: "gone", name: "Old check", workspace: "harbor", project: "harbor", kind: "closed", at: 0 }, away = { needs: [], rows: [], closed: [gone], room: 0 } as unknown as Net["away"];
-	const w = drawn(known({ bases: [base("harbor", [unit("billing")])], away }), { here: "gone" });
-	assert.equal(w.texts().at(-1), "Old check");
-	w.rows().at(-2)!.querySelector(".ade-go")!.click();
-	assert.equal(w.texts().at(-1), m.board_away_closed({ count: 1 }));
+	w.list.draw(net, "tests");
+	assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests", "docs", "notes"], "opened, it is open wherever he is");
+	const gone = { session: "gone", name: "Old check", workspace: "harbor", project: "harbor", kind: "closed", at: 0 }, away = { needs: [], rows: [], closed: [gone, { ...gone, session: "older", name: "Older check" }], room: 0 } as unknown as Net["away"];
+	const z = drawn(known({ bases: [base("harbor", [unit("billing")])], away }), { here: "gone" });
+	assert.deepEqual(z.texts().slice(2), [m.board_away_closed({ count: 2 }), "Old check"]);
+	z.rows()[2]!.querySelector(".ade-go")!.click();
+	assert.deepEqual(z.texts().slice(2), [m.board_away_closed({ count: 2 }), "Old check", "Older check"]);
 });
 
 test("the drawer and ADE's list group the net with one function", () => assert.equal(shared, drawers));
@@ -444,6 +433,17 @@ test("his own press applies at once, also while the pointer is there", () => {
 	w.el.dispatchEvent({ type: "pointerenter" });
 	w.rows()[1]!.querySelector(".ade-turn")!.click();
 	assert.deepEqual(w.texts(), ["HARBOR", "billing", "tests"]);
+});
+
+test("he goes on from a row that a shut fold showed for him alone: it keeps its place while the pointer is there, and only the new one is marked", () => {
+	const net = known({ bases: [base("harbor", [unit("billing"), unit("tests")]), base("web", [unit("login")])] }), w = drawn(net, { here: "tests", flips: ["p:harbor"] });
+	const marked = () => w.rows().filter((r) => r.querySelector(".ade-go")!.getAttribute("aria-current") === "page").map((r) => r.querySelector(".ade-go")!.textContent);
+	assert.deepEqual([w.texts(), marked()], [["HARBOR", "tests", "WEB", "login"], ["tests"]]);
+	w.el.dispatchEvent({ type: "pointerenter" });
+	w.list.draw(net, "login");
+	assert.deepEqual([w.texts(), marked()], [["HARBOR", "tests", "WEB", "login"], ["login"]]);
+	w.el.dispatchEvent({ type: "pointerleave" });
+	assert.deepEqual([w.texts(), marked()], [["HARBOR", "WEB", "login"], ["login"]]);
 });
 
 test("the open agent's row is scrolled into view when the agent changes, not with every snapshot", () => {
@@ -702,7 +702,8 @@ test("paused work is the pane's, not the list's; the tabs that closed by themsel
 	const at = (...flips: string[]) => below(net, { at: NOW, flips: new Set(flips) }), shut = `# ${m.board_away_closed({ count: "1" })}`;
 	assert.deepEqual(at(), ["# HARBOR open", "queue [busy]", `${shut} shut`]);
 	assert.deepEqual(at("z:closed").slice(-2), [`${shut} open`, "  copy [done]"]);
-	assert.deepEqual(below(net, { at: NOW, here: "copy" }).slice(2, 3), [`${shut} open`], "the one he is on is never folded away");
+	assert.deepEqual(below(net, { at: NOW, here: "copy" }).slice(2, 3), [`${shut} shut`], "one he is on opens no fold");
+	assert.deepEqual(below(net, { at: NOW, here: "copy" }).slice(3), ["  copy [done] <"], "and is never folded away");
 	assert.deepEqual(below(net, { at: NOW, query: "cop" }), [shut, "  copy [done]"], "a search goes through the fold");
 	assert.equal(linesOf(net, { ...none, at: NOW }).known.find((l) => l.name === "report" || l.name === "import"), undefined);
 	assert.deepEqual(below(known({ bases: [], away: away({}) }), { at: NOW }), []);
