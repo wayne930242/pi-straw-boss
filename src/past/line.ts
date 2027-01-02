@@ -33,9 +33,10 @@ function reference(run: string, offset: number, input: string) {
 	if (before.includes('?') || before.includes('#')) return false;
 	return /^(?:[a-z]:[\\/]|[~.]?\.?\/|\\\\|[\w.-]+\/[^\s]+\.\w{1,8}\b)/i.test(before + run + input.slice(offset + run.length, offset + run.length + 10).split(/\s/)[0]);
 }
+export const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
 /** The board hides paths and hashes. Here those identify the work, so redact the credential spans instead. */
 export function redact(raw: string) {
-	let s = raw.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '…')
+	let s = raw.replace(PRIVATE_KEY, '…')
 		.replace(/\b(?:pass(?:word)?|pwd|secret|(?:access[_-]|refresh[_-])?token|api[_-]?key)["']?\s*[=:]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s;,"']+)/giu, '…');
 	for (const re of named) s = s.replace(re, '…');
 	return s.replace(BASE64_RUN, (run, offset: number) => !(/[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run)) || reference(run, offset, s) ? run : '…');

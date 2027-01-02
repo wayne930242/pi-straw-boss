@@ -41,6 +41,26 @@ test("the shipped entry registers the same handlers, tools, commands and bus hoo
 	} finally { set(saved); }
 });
 
+test("a pi that sb started for its ship list gets its own ship and no tool of a main or a chatter", async () => {
+	const keys = ["HERDR_PANE_ID", "SB_SHIP_TAB", "STRAW_BOSS_ROLE"], saved = Object.fromEntries(keys.map(key => [key, process.env[key]])), argv = process.argv;
+	try {
+		Object.assign(process.env, { HERDR_PANE_ID: "p", SB_SHIP_TAB: join(tmpdir(), "run"), STRAW_BOSS_ROLE: "ship-reviewer" });
+		process.argv = [...argv, "--session-id", "ship-read-r0123456789ab"];
+		const tab = record();
+		await entry(tab.api);
+		assert.deepEqual(tab.order.filter(x => x.startsWith("tool:")), ["tool:ship"]);
+		assert.ok(tab.order.includes("handler:tool_call") && tab.order.includes("handler:project_trust"), "the guards of every pane, and the trust question in the GUI");
+		process.argv = argv; // a pi that his own shell in that tab starts is an ordinary one
+		const other = record(), ordinary = record();
+		await entry(other.api);
+		createStrawBoss()(ordinary.api);
+		assert.deepEqual(other.order, ordinary.order);
+	} finally {
+		process.argv = argv;
+		for (const key of keys) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+	}
+});
+
 test("promotion after an install uses the already loaded session, with no new code from the replacement package", async t => {
 	const world = new World();
 	const a = world.agent({ id: "chatter", pane: "wA:p1", tab: "wA:t1" });

@@ -44,7 +44,7 @@ export function measureBudgets(dir) {
 	const { eager, chunks, css } = pageAssets(dir);
 	const assets = join(dir, 'assets');
 	assert.ok(chunks.length && css.length, 'expected lazy JavaScript chunks and stylesheets');
-	// ADE's own page (gui/ade.ts, and the sheets gui/ade*.css) loads only in that mode, as Zen's theme does: a row of its own. Its ceiling went from 100,500 to 102,000 for the documents in the conversation, the line of 留到早上 and the order of the list (12/31), and to 102,500 for the door of paused work (1/2).
+	// ADE's own page (gui/ade.ts, and the sheets gui/ade*.css) loads only in that mode, as Zen's theme does: a row of its own. Its ceiling went from 100,500 to 102,000 for the documents in the conversation, the line of 留到早上 and the order of the list (12/31), and to 103,500 when the door of paused work and the rows of the ship list came together in it (1/2).
 	// The context breakdown is a second lazy boundary: not even entering ADE loads this sheet.
 	const ade = [...chunks, ...css].filter(name => /^ade(?!menu)/.test(name)), loaded = [...chunks, ...css].filter(name => /^loaded-/.test(name));
 	// So is the page of his rules and preferences (gui/rules.ts).
@@ -53,10 +53,12 @@ export function measureBudgets(dir) {
 	const machines = [...chunks, ...css].filter(name => /^machines-/.test(name));
 	// And that of the questions kept for him (gui/need.ts), which loads with the first of them.
 	const need = [...chunks, ...css].filter(name => /^need-/.test(name));
+	// And 上線清單 (gui/ship.ts) with what ADE's list and the Dashboard show of it (gui/shiplines.ts), which load with the first ship list in a snapshot. Its ceiling went from 75,000 to 80,000 for the answers that wait for sb's list, the escapes in commands and the names in Chinese sentences (1/1), and to 82,000 for what the joined lane and the deploys both say there, and the order he says yes to (1/2).
+	const ship = [...chunks, ...css].filter(name => /^ship(lines)?-/.test(name));
 	// And the pane of paused work (gui/paused.ts), which loads when its door is first pressed.
 	const paused = [...chunks, ...css].filter(name => /^paused-/.test(name));
-	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules, need, machines, paused].some(own => own.includes(name)));
-	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules], ['need', need], ['machines', machines], ['paused', paused]]) {
+	const rest = names => Array.from(names).filter(name => ![ade, loaded, rules, need, machines, ship, paused].some(own => own.includes(name)));
+	for (const [name, files] of [['eager', eager], ['chat', rest(chunks)], ['stylesheet', rest(css)], ['ade', ade], ['loaded', loaded], ['rules', rules], ['need', need], ['machines', machines], ['ship', ship], ['paused', paused]]) {
 		assert.ok(!(name in rows), `theme name collides with page budget: ${name}`);
 		rows[name] = sizes(Array.from(files, file => join(assets, file)));
 	}

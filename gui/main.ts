@@ -33,6 +33,7 @@ import { choose, mountQuit, showDismissAll } from "./quit.ts";
 import { mountPage } from "./render.ts";
 import { fillHeadButton, headDot, seenAt } from "./headpage.ts";
 import { settingsAllowed } from "./desk.ts";
+import { openChip, wantShip } from "./shipway.ts";
 import { createRouter, depthOf, netOf, parseRoute, type Route, type Section } from "./router.ts";
 import { CONNECTING, createStream, type Source, type Status } from "./stream.ts";
 import { onStep } from "./terminalthen.ts";
@@ -91,12 +92,19 @@ function loadFocus() {
 
 // ADE's own page, the list and what stands around the session view (ade.ts, ade.css), is a chunk of its own, fetched the first time the page is in ADE.
 const inAde = () => mode.now() === "ade";
+/** 上線清單 (ship.ts), a chunk of its own: ADE opens it beside its list, and the Dashboard from a chip, over the page. */
+const loadShip = async () => (await Promise.all([import("./ship.ts"), import("./ship.css")]))[0], reconnect = () => stream.restart();
+let shipSheet: ReturnType<typeof import("./ship.ts").shipDialog> | undefined;
+document.addEventListener("click", (event) => {
+	const chip = (event.target as Element | null)?.closest?.<HTMLElement>("[data-ship]:is(button)");
+	if (chip) void openChip(chip, loadShip, ({ shipDialog }, repo) => { if (core.latest && !shipSheet) shipSheet = shipDialog({ repo, net: core.latest, again: reconnect, gone: () => { shipSheet = undefined; [...document.querySelectorAll<HTMLElement>(".ship-chip")].find((b) => b.dataset.ship === repo)?.focus(); } }); });
+});
 let ade: Ade | undefined, adeLoading: Promise<void> | undefined;
 function showAde() {
 	if (ade) return ade.draw(inAde() && core.current.view !== "settings", core.latest, core.current, core.drawn());
 	if (inAde()) adeLoading ??= Promise.all([import("./ade.ts"), import("./ade.css")]).then(([{ mountAde }]) => {
 		const facts = el("dossier").classList; // ADE's sheet
-		ade = mountAde({ toolsDemo, loadRules: async () => (await Promise.all([import("./rules.ts"), import("./rules.css")]))[0].mountRules, loadMachines: async () => (await Promise.all([import("./machines.ts"), import("./machines.css")]))[0].mountMachines, loadNeed: async () => (await Promise.all([import("./need.ts"), import("./rules.css"), import("./need.css")]))[0].needDoor, loadPaused: async () => (await Promise.all([import("./paused.ts"), import("./paused.css")]))[0].mountPaused, loadTools: __LIVE__ ? undefined : async () => {
+		ade = mountAde({ toolsDemo, loadRules: async () => (await Promise.all([import("./rules.ts"), import("./rules.css")]))[0].mountRules, loadMachines: async () => (await Promise.all([import("./machines.ts"), import("./machines.css")]))[0].mountMachines, loadNeed: async () => (await Promise.all([import("./need.ts"), import("./rules.css"), import("./need.css")]))[0].needDoor, loadShip: async () => { const { mountShip } = await loadShip(); return (deps) => mountShip({ ...deps, again: reconnect }); }, loadPaused: async () => (await Promise.all([import("./paused.ts"), import("./paused.css")]))[0].mountPaused, loadTools: __LIVE__ ? undefined : async () => {
 			const [{ mountToolbox }, { toolboxDemo }] = await Promise.all([import("./toolbox.ts"), import("./demo-toolbox.ts"), import("./toolbox.css")]);
 			return deps => toolboxDemo(mountToolbox, deps, toolsSample);
 		}, shell: document.querySelector<HTMLElement>(".shell")!, store: env.storage, away: (session) => focus?.away(session), terminal: (key) => focus?.terminal(key), go: (route) => router.go(route, true), embed: (key, name, host, end) => embed(key, name, host, { keys: true, end }), info: { open: () => facts.contains("full"), show: () => focus?.details(true), close: () => focus?.details(false), back: () => focus?.docStep() ?? false } });
@@ -188,6 +196,7 @@ function moreActs() { frame(core.current.view, phone.matches); }
 function moreNews() { el("bar-more").toggleAttribute("data-news", rosterBtn.needs() || (headDot(core.latest?.head, seenAt()) && !(core.current.view === "head" || (core.current.view === "session" && core.current.ws === HEAD_KEY)))); }
 /** Standard's page for a snapshot while it is shown (pagecore.ts says when). */
 function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
+	wantShip(net, async () => (await Promise.all([import("./shiplines.ts"), import("./shiplines.css")]))[0], seen);
 	page.stats(net);
 	recheckPhase(); // a phone that slept skipped the theme's timer (Storybook's phase)
 	autoSw.net(net);
@@ -200,6 +209,7 @@ function draw(net: Net, fresh: Alert[], now: Map<string, Alert>) {
 	drawer?.net(net);
 	if (core.current.view === "agent") drawer?.route(core.drawn()); // its session can be another one now
 	yard?.net(net);
+	shipSheet?.net(net);
 	if (fresh.length || panels) withPanels((p) => p.alerts(fresh, now, net));
 	timeline.net(net);
 	withFocus((f) => f.net(net));

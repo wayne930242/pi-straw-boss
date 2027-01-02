@@ -140,6 +140,8 @@ test("no source file starts a program by a bare name: every child_process call i
 		"src/host/herdr/herdr-cli.ts": /^bin$/,
 		// src/procs/program.ts (what `heavy run` and `turn run` wrap): `file`, the wrapped program through exe.mjs `resolveExe`; `SH`, the literal "/bin/sh".
 		"src/procs/program.ts": /^(file|SH)$/,
+		// src/ship/run.ts (a ship lane's commands): `SH`, the literal "/bin/sh".
+		"src/ship/run.ts": /^SH$/,
 		// src/jobs/proc.ts (Straw Link A3, A4): `file`, process.execPath for a job's `job exec`, or an evidence target's program through exe.mjs `resolveExe`.
 		"src/jobs/proc.ts": /^file$/,
 		// Skylink: resolved ssh and guest commands; the runner uses only /usr/bin/sudo or process.execPath.

@@ -133,11 +133,22 @@ const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 // server/watchops.ts and server/autowatch.ts are the auto watch (issue #16): a reading of the net of its own, whose stuck trains and landed cars go into the notice the head tower of this computer gets; the head forwards to this computer's towers only.
 // train/carfacts.ts is the pure join of the yard's rows and the book into the car rows; server/carops.ts answers `cars-rows` (docs/specs/2026-11-28-car-rows.md): the cars of the yards whose coordinator or integrator is the session that asks, over the local control socket only.
 // server/watchread.ts is the watchdog's watch-read (agent kinds phase 3): a watched unit's train row, answered over the local control socket to a watchdog child on this computer only.
+// server/shippage.ts takes the apps that are on ship out of the yards, in the GUI host's own reading for the page; the operate slice drops both (tests/ship-page-api.test.ts).
 test("only the net, the GUI host and the reader name the yards: the code that builds the board message, a remote turn's reading and the operate wire never mention them", () => {
 	const mention = /\.yards\b|\byards\??:|\btrainyard|yardview|readYards|\bYards\b/;
 	const holders = sources(SRC).filter((f) => mention.test(readFileSync(join(SRC, f), "utf8")));
 	// contracts/snapshot.ts declares Net.yards but never reads it. tests/snapshot-contract.test.ts keeps the contract type-only.
-	assert.deepEqual(holders.sort(), ["contracts/snapshot.ts", "net.ts", "server/autowatch.ts", "server/carops.ts", "server/guihost.ts", "server/main.ts", "server/trainyard.ts", "server/watchops.ts", "server/watchread.ts", "train/carfacts.ts", "train/yardview.ts"], "a new place that reads or carries the yards must be added here on purpose");
+	assert.deepEqual(holders.sort(), ["contracts/snapshot.ts", "net.ts", "server/autowatch.ts", "server/carops.ts", "server/guihost.ts", "server/main.ts", "server/shippage.ts", "server/trainyard.ts", "server/watchops.ts", "server/watchread.ts", "train/carfacts.ts", "train/yardview.ts"], "a new place that reads or carries the yards must be added here on purpose");
 	for (const f of sources(SRC).filter((f) => f.startsWith("link/") || ["boardread.ts", "board.ts", "boardauto.ts", "server/towerbrief.ts", "server/runtools.ts", "operateslice.ts", "operateroutes.ts", "remote.ts"].includes(f) || f.startsWith("server/operate")))
 		assert.ok(!mention.test(readFileSync(join(SRC, f), "utf8")), `${f} must not know the yards`);
+});
+
+// The ship list goes the way of the yards, and less far: it is put into the GUI host's own reading for the page, so neither the link, a remote turn, a tower, the board nor the watchers of the net can meet it. `gui.ts` and `control.ts` only pass its
+// requests on, and `operateroutes.ts` refuses them (tests/ship-page-api.test.ts).
+test("only the registry, its host and the page's server name the ship list: what goes over the link, to a remote turn, to a tower or to a watcher of the net never does", () => {
+	const mention = /\bShipNet\b|\.ship\b|\bcreateShipPage\b|\.beside\(/, read = (f: string) => readFileSync(join(SRC, f), "utf8");
+	assert.deepEqual(sources(SRC).filter((f) => mention.test(read(f))).sort(), ["contracts/ship.ts", "contracts/snapshot.ts", "server/guihost.ts", "server/shiphost.ts", "server/shippage.ts", "ship/ops.ts"], "a new place that reads or carries the ship list must be added here on purpose");
+	const host = read("server/guihost.ts");
+	assert.equal(host.match(/\.beside\(/g)?.length, 1, "the list is put into one net");
+	assert.match(host, /const read = told\(await net\.read\(\)\);[^]{0,600}return \{ \.\.\.\(o\.ship\?\.\(\)\?\.beside\(read\) \?\? read\)/, "and that one is the page's own, made after the watchers got theirs");
 });

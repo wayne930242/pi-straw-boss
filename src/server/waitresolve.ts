@@ -17,6 +17,7 @@ import { archiveIndex } from '../train/archive.ts';
 import { endOf, type CarFile, type StateEntry } from '../train/cars.ts';
 import { isName } from '../train/spec.ts';
 import type { CarBook } from './carbook.ts';
+import { shipFate } from "../ship/fate.ts";
 import { carNowhere, diskFate } from './carfate.ts';
 import { backWord, endingOf } from './carplace.ts';
 import { type Seek, type Sought, todoSeeker } from './todoseek.ts';
@@ -122,7 +123,7 @@ export function waitResolver(stateDir: string, caps: readonly MainCap[], items: 
 	};
 	/** A car that has left the car book: its file or the archive says how it ended. */
 	const offBook = (ref: string): Fact => {
-		const w = seek && diskFate(stateDir, `car:${ref}`);
+		const w = (seek ? diskFate : shipFate)(stateDir, `car:${ref}`);
 		return w?.is === 'landed' ? { state: 'landed', detail: `: ${landing(endingOf(w))}` } : w?.is === 'back' ? { state: 'returned', detail: `: ${clean(backWord(w))}` } : w ? { state: 'open', owners: [w.slip.from] } : { state: 'open', unknown: true, ...(seek && carNowhere(stateDir, `car:${ref}`) && { unmet: { why: 'no car with this head was ever sent here' } }) };
 	};
 	const ofItem = (it: Item): Fact => it.state === 'done' ? LANDED : it.state === 'dropped' ? dropped(`item:${it.id}`) : { state: 'open', knownOpen: true };

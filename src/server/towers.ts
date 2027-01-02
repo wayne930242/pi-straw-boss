@@ -250,6 +250,7 @@ export function createTowers(o: TowersOptions, close?: ClosePane): Towers {
 					boss: (text) => void runs.boss(l.record.workspace, text, "the boss (wait card)", { press: true }),
 					...(core.o.waits ? { linkPress: (card: string, act: string) => core.o.waits!.pressed(workspace, card, act) } : {}),
 					rulePress: (ask, option, door, by, row) => pressRule(slot, now(), ask, option, door, by, row),
+					...(core.o.shipPress ? { shipPress: core.o.shipPress } : {}),
 					successor: id => successorOf(id, handovers(slot.stateDir), ""), // deliver to the current main; ordinary self-settlement above still needs a rotation
 				};
 				if (json.op === "reply") return waitReply(deps, workspace, json, via ?? "pi");

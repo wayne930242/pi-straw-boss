@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
-import { joinCaps, readBudget } from "../src/capacity.ts";
+import { DEFAULT_POINTS, joinCaps, readBudget } from "../src/capacity.ts";
 import type { HerdrRun, Pane, Session } from "../src/herdr.ts";
 import { MAIN_CAP_HINT } from "../src/moments.ts";
 import { armedLoop, mainFacts, tellCap } from "../src/server/capops.ts";
@@ -46,6 +46,14 @@ test("mainFacts: the live mains and trains with their duty, session file time an
 	assert.deepEqual(facts.map((f) => [f.session, f.paneStatus]), [["m1", "working"], ["st", "idle"], ["tr", "idle"]], "each main's Herdr pane state, which stale reads");
 	const own = mainFacts([s("m1", "p1")], [pane("p1", "main", { agent_session: { value: "/s/m1.jsonl" } as never })], board, 5000, () => 4000, undefined, undefined, undefined, (file, mtime) => (file === "/s/m1.jsonl" && mtime === 4000 ? 3000 : undefined));
 	assert.equal(own[0]!.worked, 3000, "its own last move in the file, which the stale verdict counts (r2-F003)");
+});
+
+test("a tab of the ship list counts a point in the device row, as a train does, and is nobody's main", () => {
+	const session = (id: string): Session => ({ id, name: `ship · ${id}`, herdrLocation: { status: "current", paneId: id, workspace: { id: "wA", label: "Alpha" }, tab: { id: `t-${id}`, label: "t" } } } as Session), now = 5000;
+	const facts = mainFacts([session("ship-read-r0123456789ab"), session("ship-deployer-r0123456789ac"), session("ship-read-else"), session("else")], [], join(tmp(), "board"), now, () => undefined);
+	assert.deepEqual(facts.map((f) => [f.session, f.role, f.workspace]), [["ship-read-r0123456789ab", "train", "wA"], ["ship-deployer-r0123456789ac", "train", "wA"]]);
+	const row = joinCaps({ mains: facts, caps: [], load1: 1, cores: 8, unattended: false, now });
+	assert.deepEqual([row.points, row.mains], [2 * DEFAULT_POINTS, []]);
 });
 
 test("mainFacts: every running subagent of a main is a worker, not only the first 8 a dashboard shows", () => {

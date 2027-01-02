@@ -3,7 +3,7 @@ name: reviewer
 description: Code review agent - reviews changes for quality, security, and correctness
 spawning: false
 auto-exit: true
-tools: read, grep, find, ls, bash, write, show_doc, thread_post, thread_wait
+tools: read, grep, find, ls, bash, write, show_doc, thread_post, thread_wait, ship
 skills: inspecting
 system-prompt: append
 ---
@@ -92,6 +92,10 @@ speculative scaling concerns.
 ## Review thread
 
 When your task names `Thread: T<n>`, your worker is paired with you there: `thread_wait` for its `review` post, which gives the branch, head commit, and worktree path. Answer with `thread_post`: tag `fix` to the worker with the P0 and P1 findings to repair (each `fix` is one repair round; the thread allows at most 3), or tag `done` to the worker and main when none remain. When the thread closes, deliver the result below, citing posts as `#n`, and end. Post `blocked` before any `caller_ping`, so your worker stops waiting.
+
+## Ship verdict
+
+When your task asks for a `ship` verdict, or the change goes out with `ship`: note the head with `git rev-parse HEAD` before you read, and review that commit only. At the end call `ship` once from its checkout: `do: "verdict"`, `head` as noted, `ok` true only with no P0 or P1 left, and `findings` with a level and one plain line each. If the branch moved while you read, your verdict still names the head you read. A repair is a new head and needs a new verdict.
 
 ## Deliver the result
 

@@ -7,15 +7,17 @@ import { readBack } from "./todo/readback.ts";
 // call_peer's targets as sb finds them at the call (callpeer.ts; the boss, 2026-11-26: 「agent 在同一個 sb net 找彼此，應該都可以有語法糖包好吧？intercom 直接呼叫通常是備用的」). The reads here are the ones the
 // targets need beyond the net reading: the last writer on the session's own branch, the handover marks of the role records, and a main's todo list from its session file. No pi imports.
 
-/** The session that wrote to this one last: the newest pi-intercom message on the branch whose sender is another session. */
-export function lastWriter(entries: readonly unknown[], me: string): { id: string; name?: string } | undefined {
-	for (let i = entries.length - 1; i >= 0; i--) {
-		const e = entries[i] as { type?: unknown; customType?: unknown; details?: { from?: { id?: unknown; name?: unknown } } } | null;
+/** The other sessions that wrote to this one since its last turn ended, newest first; where none did, the one that wrote last. A message may come while it works on another one's, so the newest alone may be the wrong one to answer. The server's notices ask for no answer. */
+export function lastWriters(entries: readonly unknown[], me: string): { id: string; name?: string }[] {
+	const found = new Map<string, { id: string; name?: string }>();
+	for (let i = entries.length - 1, ended = false; i >= 0 && !(ended && found.size); i--) {
+		const e = entries[i] as { type?: unknown; customType?: unknown; details?: { from?: { id?: unknown; name?: unknown } }; message?: { role?: unknown; stopReason?: unknown } } | null;
+		if (e?.type === "message" && e.message?.role === "assistant" && e.message.stopReason === "stop") ended = true;
 		if (e?.type !== "custom_message" || e.customType !== "intercom_message") continue;
 		const from = e.details?.from;
-		if (typeof from?.id === "string" && from.id && from.id !== me) return { id: from.id, ...(typeof from.name === "string" && from.name ? { name: from.name } : {}) };
+		if (typeof from?.id === "string" && from.id && from.id !== me && !from.id.startsWith("sb-server-") && !found.has(from.id)) found.set(from.id, { id: from.id, ...(typeof from.name === "string" && from.name ? { name: from.name } : {}) });
 	}
-	return undefined;
+	return [...found.values()];
 }
 
 /** A pi session file's session id: pi names it `<timestamp>_<id>.jsonl`, and pi-intercom's id is pi's. */

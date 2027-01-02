@@ -9,6 +9,8 @@ import rolePack, { ROLE_DISCOVERY_EVENT, ROLES_DIR } from "../src/rolepack.ts";
 // sb ships the role pack (docs/specs/2026-11-09-agent-kinds.md §9, D11; phase 2 step 5.1).
 const root = fileURLToPath(new URL("..", import.meta.url));
 const ROLES = ["adversarial-reviewer", "designer", "isolated", "media-tester", "planner", "reader", "reviewer", "scout", "visual-tester", "worker", "writer"]; // the watchdog was retired in 0.83.0 (boss_watch)
+/** What only a tab of the ship list is started as: no catalog lists it (src/ship/tabs.ts). */
+const TABS = ["tabs/deployer", "tabs/joiner"];
 const text = (name: string) => readFileSync(join(root, "roles", `${name}.md`), "utf8");
 
 /** A pi with an event bus and lifecycle handlers, as the role pack sees it. */
@@ -51,7 +53,7 @@ test("the package lists the role pack's extension and ships roles/", () => {
 	assert.ok(manifest.files.includes("roles"));
 	const packed = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8" })) as { files: { path: string }[] }[];
 	const paths = packed[0]!.files.map((f) => f.path).filter((p) => p.startsWith("roles/")).sort();
-	assert.deepEqual(paths, ROLES.map((r) => `roles/${r}.md`));
+	assert.deepEqual(paths, [...ROLES, ...TABS].map((r) => `roles/${r}.md`).sort());
 });
 
 /** The three checks pi-herdr-agents' catalog makes (maestro/core/roles/discovery.ts:495-575), re-implemented: sb has no pi-herdr-agents devDependency. */
@@ -68,8 +70,8 @@ function shape(file: string, body: string): string[] {
 }
 
 test("every role file has the shape pi-herdr-agents' catalog accepts", () => {
-	assert.deepEqual(readdirSync(join(root, "roles")).sort(), ROLES.map((r) => `${r}.md`));
-	for (const role of ROLES) assert.deepEqual(shape(role, text(role)), [], role);
+	assert.deepEqual(readdirSync(join(root, "roles")).filter((f) => f !== "tabs").sort(), ROLES.map((r) => `${r}.md`));
+	for (const role of [...ROLES, ...TABS]) assert.deepEqual(shape(role.replace("tabs/", ""), text(role)), [], role);
 });
 
 const toolsOf = (role: string) => /^tools:\s*(.*)$/m.exec(text(role).split("\n---\n")[0]!)?.[1]?.split(",").map((t) => t.trim());
@@ -86,7 +88,8 @@ test("each role carries the tools: line of §9's table (worker and adversarial-r
 	assert.equal(toolsOf("adversarial-reviewer"), undefined);
 	assert.deepEqual(toolsOf("scout"), ["read", "grep", "find", "ls", "bash", "mcp"]);
 	assert.deepEqual(toolsOf("planner"), ["read", "grep", "find", "ls", "bash", "write", "edit", "subagent", "ask_user_question", "show_doc", "mcp", "caller_ping"]);
-	assert.deepEqual(toolsOf("reviewer"), ["read", "grep", "find", "ls", "bash", "write", "show_doc", "thread_post", "thread_wait"]); // 0.84.0: the review thread's tools, active only when its main paired it (threadtools.ts)
+	assert.deepEqual(toolsOf("reviewer"), ["read", "grep", "find", "ls", "bash", "write", "show_doc", "thread_post", "thread_wait", "ship"]); // 0.84.0: the review thread's tools, active only when its main paired it (threadtools.ts); ship: its verdict on a commit (shiptool.ts)
+	assert.deepEqual(toolsOf("tabs/joiner"), ["read", "grep", "find", "ls", "bash", "edit", "write", "ship"]);
 	assert.deepEqual(toolsOf("visual-tester"), ["read", "write", "bash", "caller_ping"]);
 });
 
@@ -116,9 +119,10 @@ test("each role names its brief fields and its way to the user (§9)", () => {
 
 // D7: concise role prompts. A sentence said twice in a file says nothing the first did not; each file stays at or under the length it had at the pack's first release (0.79.0; the watchdog's at its own, phase 3; RP3-F003's caller_ping line was dropped by RD3-F001: caller_ping ends a non-persistent child).
 // D, review threads (0.84.0, docs/specs/2026-11-23-lite-b2-d-e-f.md §2.5; measured): reviewer 132 to 136 and worker 38 to 42, each a `## Review thread` section of one paragraph.
-const PINNED: Record<string, number> = { "adversarial-reviewer": 154, designer: 10, planner: 89, reviewer: 137, scout: 80, "media-tester": 10, "visual-tester": 54, worker: 42, isolated: 43, writer: 15, reader: 15 };
+// The ship registry (docs/specs/2027-01-01-ship-registry.md, 2027-01-01; measured): adversarial-reviewer 154 to 159, one paragraph on its verdict.
+const PINNED: Record<string, number> = { "adversarial-reviewer": 159, designer: 10, planner: 89, reviewer: 137, scout: 80, "media-tester": 10, "visual-tester": 54, worker: 42, isolated: 43, writer: 15, reader: 15, "tabs/deployer": 25, "tabs/joiner": 21 };
 test("the D7 role checks: no repeated sentence within a file, and each file at or under its pinned length", () => {
-	for (const role of ROLES) {
+	for (const role of [...ROLES, ...TABS]) {
 		const lines = text(role).trimEnd().split("\n").length;
 		assert.ok(lines <= PINNED[role]!, `${role} has ${lines} lines, pinned at ${PINNED[role]}`);
 		const sentences = text(role).replace(/```[\s\S]*?```/g, "").replace(/\s+/g, " ").split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length > 20);

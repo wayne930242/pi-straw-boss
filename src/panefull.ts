@@ -51,6 +51,7 @@ import { createTower } from "./tower.ts";
 import { registerTrainGuard, registerTrainSigns, type TrainGuard } from "./trainguard.ts";
 import { carLink, trainCarTool } from "./traincar.ts";
 import { carRowsOf } from "./carrows.ts";
+import { shipRowsOf } from "./shiprows.ts";
 import { hasIntegrationApp } from "./train/appsconfig.ts";
 import { registerRunTrust } from "./trust/runtrust.ts";
 import { createWrapUp } from "./wrapup.ts";
@@ -77,6 +78,7 @@ import { registerTicketClaims } from "./pool/teamwork.ts";
 import { registerWorkGate } from "./workgate.ts";
 import { registerRules } from "./rules/hook.ts";
 import { createRuleTool } from "./rules/tool.ts";
+import { createShipTool } from "./shiptool.ts";
 import { parkedQuestions } from './parkdialog.ts';
 import { createParking, type Parking } from "./park.ts";
 import { createReloadSelf } from "./reloadself.ts";
@@ -148,6 +150,7 @@ export function createStrawBoss(deps: Deps = {}) {
 		// A join adds the tools of a joined session, and the tools promote through the membership: each is built with the other's hook.
 		// The cars' way to the sb server (traincar.ts): the integrator's and the trains' `train_car` tool, added at the join, and the guard's source for notices.
 		const cars = carLink(kit), carRows = carRowsOf(kit, cars.enabled); // and where each car of this session is (carrows.ts): the todo panel's probe and /boss cars
+		shipRowsOf(kit); // and its ship entries, with their todos
 		pi.on("session_start", () => void (kit.s.toolSet ??= { link: link.inUse() && link.attended(), cars: cars.enabled(), carApp: hasIntegrationApp(cfg.cwd()) }));
 		let trainGuard: TrainGuard | undefined;
 		const addPeer = createPeerTool(kit, { post: reach.post, read: reach.read, openTower: reach.openTower, sync: () => membership.sync() }); // call_peer (callpeer.ts)
@@ -165,7 +168,8 @@ export function createStrawBoss(deps: Deps = {}) {
 		const tools = createTools(kit, { ...reach, rides: carRows.rides, mainDuty, leaveFactory: (why, to) => leaveFactory(why, to), priorityProof, promote: membership.promote, digest, closeMain: (query) => control.closeMain(query), closePane: (pane) => control.closePane(pane), deadPanes: () => control.deadPanes(), listen: () => control.register(), accept: (to, active, through) => control.notify(to, { active, through }, 'take-handoff'), blockers: transferring => bridge.turn?.blockers(transferring), link, server: look, retryTower: () => retry.run(() => kit.role() === "main" && !s.remoteOrigin && !link.remoteScope(), turn => ward.owned({ cmd: "main-tower-retry", turn })), capFill, pair, waitAsk: () => mainWaitAsk(kit, cardDeps), cards: ownCards.rows, bossAsk: createBossAsk(kit, { attended: () => link.attended(), remote: () => Boolean(link.remoteScope()) }), topics, forks });
 		const capAdjust = createCapAdjustTool({ pi, standing: () => kit.role() === "main" && !s.isTower && !runMode.active() && mainDuty.now() === "standing" && link.inUse() && link.attended(), remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // a box's worker cap moved by a standing main (capadjusttool.ts)
 		if (link.inUse()) registerJobTool({ pi, env, remote: () => Boolean(s.remoteOrigin || link.remoteScope()), ask: (op) => link.waitOp(op) }); // link_job (link/jobtool.ts), only where Straw Link is set up
-		const netTools = () => (tools.addNetTools(), past.addTool(), doctor.addTool(), pool.addTool(), ruleTool.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
+		const ship = createShipTool(kit, { remote: () => Boolean(s.remoteOrigin || link.remoteScope()) }); // ship: hands a finished branch to the lane of its repository (shiptool.ts)
+		const netTools = () => (tools.addNetTools(), past.addTool(), doctor.addTool(), pool.addTool(), ruleTool.addTool(), ship.addTool(), capAdjust.addTool()); // sb_doctor comes with the net tools: at the join, and to a tower
 		const host = createHost(kit, { connected: membership.connected, ask: cfg.ask ?? look?.ask });
 		const closeout = mainCloseout(kit, () => host.sessions());
 		closeSelf = createClosing(kit, async () => {

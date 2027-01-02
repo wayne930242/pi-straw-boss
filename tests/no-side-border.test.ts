@@ -26,6 +26,7 @@ const ALLOWED: Record<string, string> = {
 	"toolbox.css .tb-read": "the hairlines between the toolbox's columns and under its title row",
 	"toolbox.css .tb-bar": "the hairline between the toolbox's columns and the bar at their foot",
 	"rules.css .ru-read": "the hairline between the list of rules and the one he reads",
+	"ship.css .sh-read": "the hairline between the ship list and what he opens from it",
 	"machines.css .mx-read": "the hairline between the machines' list and what he opens at the side",
 	"rules.css .ru-foot": "the hairline above the buttons at the foot of the rules' phone sheet",
 	"paused.css html[data-mode=\"ade\"] .pz.ade-sheet:not([hidden])": "the hairline between the conversation and the pane of paused work, a column of the page",

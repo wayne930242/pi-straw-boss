@@ -14,6 +14,7 @@ import type { Requester } from "../autostate.ts";
 import type { AutoMode } from "./automode.ts";
 import type { ParkedRow } from "./autotower.ts";
 import type { Allows } from "./allows.ts";
+import type { ShipCardAsk } from "./towermemory.ts";
 import type { Asks } from "./asks.ts";
 import type { PromptReply, StandingTimers } from "./standing.ts";
 import type { StowTimers } from "./towerstow.ts";
@@ -84,6 +85,8 @@ export interface TowersOptions {
 	allows?: Allows;
 	/** The asks the towers made for their mains. */
 	asks?: Asks;
+	/** His press on the ship list's own card (shipcard.ts). */
+	shipPress?(ask: ShipCardAsk): void;
 	/** The car book (carbook.ts): a forward the tower stamps and a train it opens are noted there, for the checks of the server to rest on. */
 	cars?: Pick<CarBook, "noteForward" | "noteTrain" | "remoteOf" | "appRemotesOf" | "appNamesOf"> & Partial<Pick<CarBook, "restartHint" | "waitCars" | "todoFate" | "slips">>;
 	/** Auto mode (automode.ts): the head's `boss_auto` acts through it. `report`, the last return list, is the primary's alone: a secondary server follows the switch and has no list. */

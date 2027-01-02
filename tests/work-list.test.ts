@@ -761,7 +761,7 @@ test("a thing that ended, of work of two teams taken up again, is a number in th
 	assert.deepEqual(p.parts.map((x) => [x.origin.ref, x.origin.team, x.title, x.done !== undefined]), [[undefined, undefined, "secret of beta", false], ["m2", B, undefined, true]]);
 	const now = l.rows.find((r) => r.id === p.id)!;
 	assert.deepEqual([now.parts.length, now.partsMore], [1, 1]);
-	assert.doesNotMatch(JSON.stringify(now), new RegExp(`secret|${LIN}|m2`));
+	assert.doesNotMatch(JSON.stringify(now), new RegExp(`secret|${LIN}|"m2"`));
 });
 
 test("a job that ended well did the thing, also when an item it had posted is dropped later", () => {

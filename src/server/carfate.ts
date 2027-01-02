@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { archivedCar, archiveDir, archiveIndex, readArchived } from "../train/archive.ts";
 import { trainboardDir } from "../train/board.ts";
 import { carFileName, type CarFile, endOf } from "../train/cars.ts";
+import { shipFate } from "../ship/fate.ts";
+import { readState, registries, shipDir } from "../ship/store.ts";
 import { isName } from "../train/spec.ts";
 import { slipsOfFiles, type Where, whereIs } from "./carplace.ts";
 import { carsFolderOk, readCar } from "../trainboard.ts";
@@ -30,10 +32,10 @@ function carsOnDisk(stateDir: string, link: string): CarFile[] {
 	}
 	return [...found.values()];
 }
-/** Of one head only: a link two heads share says nothing. */
+/** Of one head only: a link two heads share says nothing. A head no car has may be a ship entry's. */
 export function diskFate(stateDir: string, link: string): Where | undefined {
 	const slips = slipsOfFiles(carsOnDisk(stateDir, link));
-	return new Set(slips.map((s) => s.head)).size === 1 ? whereIs(slips, slips) : undefined;
+	return new Set(slips.map((s) => s.head)).size === 1 ? whereIs(slips, slips) : slips.length ? undefined : shipFate(stateDir, link);
 }
 /** Every folder was read and none names this head. A file that is there and does not read, a head two cars share, or a folder that is out of reach is no such answer. */
 export function carNowhere(stateDir: string, link: string): boolean {
@@ -43,6 +45,7 @@ export function carNowhere(stateDir: string, link: string): boolean {
 			const index = archiveIndex(stateDir, project);
 			if (index.problem || [...index.lines.values()].some((line) => line.cars.some((car) => car.head.startsWith(head)))) return false;
 		}
+		for (const id of registries(stateDir)) readState(join(shipDir(stateDir), id)); // its entries are no cars, but one that does not read may hold this head
 		const root = trainboardDir(stateDir);
 		return !listed(root).filter(isName).some((project) => listed(join(root, project, "cars")).some((name) => (/-([a-f\d]{12})\.json$/.exec(name)?.[1] ?? "").startsWith(head.slice(0, 12))));
 	} catch { return false; }

@@ -64,6 +64,7 @@ import { createRulesPage, RULES_SINCE } from "./rulespage.ts";
 import type { ReloadPasses } from "./reloadpass.ts";
 import type { Remote } from "./remote.ts";
 import type { AutoRound } from "./autoround.ts";
+import type { ShipPage } from "./shippage.ts";
 
 // The GUI inside the sb server (docs/specs/2026-10-26-sb-backend.md, What moves out of pi sessions, GUI, `gui.json` and its successor): the page's server (gui.ts), the dialog hub, trust questions,
 // spawn and deploys, the closer, the mirrors, documents and uploads, and remote access over Tailscale, which a pi session ran until 0.45.0 (host.ts). It runs on the server's own intercom
@@ -98,6 +99,7 @@ const RESUME_WAIT_MS = 3000;
 /** A net reading this recent is shared by the timers that read the net (the auto backstop, the dialog forwarder). */
 export const SHARE_MS = 2000;
 
+const SHIP_NOT_YET = { status: 503, body: { error: "unavailable", reason: "The ship list is not read yet; try again in a moment." } };
 const NOT_YET = { status: 503, body: { error: "unavailable", reason: "The questions are not kept yet; try again in a moment." } };
 export interface GuiHostOptions {
 	meter?: JobMeter;
@@ -143,6 +145,8 @@ export interface GuiHostOptions {
 	asks?: () => Pick<AskOps, "view" | "answer"> | undefined;
 	/** The need cards kept for him (autoround.ts `need`), once the round exists; the primary server's alone. */
 	need?: () => AutoRound["need"] | undefined;
+	/** The ship list for his page (shippage.ts), once the registries are read; the primary server's alone. */
+	ship?: () => ShipPage | undefined;
 	/** The server's watch of the resource lines, once it exists (main.ts builds it after the GUI host): the net's `lines` and the boss's acts on them. Only the primary server has one. */
 	lines?: () => ReturnType<typeof createLineWatch> | undefined;
 	/** The server's watches, once they exist (main.ts builds them after the GUI host): why a unit rests (restnet.ts). */
@@ -322,10 +326,11 @@ export function createGuiHost(o: GuiHostOptions) {
 				const read = told(await net.read());
 				if (pages) void plainClose.look(plain.refs()).catch(() => {}); // behind the reading, for the next one
 				const link = await homeLink(o.link), asks = o.asks?.()?.view(read), need = o.need?.()?.count(); // the watchers kept the Asks in step with this reading
-				return { ...read, rules: rulesPage.count(), ...((machines) => (machines ? { machines } : {}))(o.machines?.count()), ...(asks?.length ? { asks } : {}), ...(need ? { need } : {}), ...link };
+				return { ...(o.ship?.()?.beside(read) ?? read), rules: rulesPage.count(), ...((machines) => (machines ? { machines } : {}))(o.machines?.count()), ...(asks?.length ? { asks } : {}), ...(need ? { need } : {}), ...link };
 			},
 			...(o.auto ? { auto: o.auto } : {}), asks: { answer: (id, json, remote) => o.asks?.()?.answer(id, json, remote) ?? NOT_YET },
 			...(o.need ? { need: { read: () => o.need!()?.read() ?? NOT_YET, answer: (json, remote) => o.need!()?.answer(json, remote) ?? NOT_YET } } : {}),
+			...(o.ship ? { ship: { log: (repo, run) => o.ship!()?.log(repo, run) ?? SHIP_NOT_YET, press: async (key, action, json, remote) => o.ship!()?.press(key, action, json, remote) ?? SHIP_NOT_YET } } : {}),
 			...(o.lines ? { line: createLinePanel({ watch: o.lines, now: () => cfg.now(), log: (event, facts) => log.line(event, facts) }) } : {}),
 			board: createBoardPanel({ dir: boardDir, read: () => net.read(), tell: o.tell ?? (async () => false) }),
 			net, stateDir: slot.stateDir, call: cfg.call, hub, dir: o.bundle ?? BUNDLE, paired: join(dir, "paired.json"), answered, port: prefer.port, remotePort: prefer.remotePort, ...(prefer.keep ? { keep: prefer.keep } : {}), bindWaitMs: wait, desk: cfg.env.STRAW_BOSS_DESK === "1", view, music: musicDirOf(cfg.env),
