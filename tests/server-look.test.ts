@@ -390,6 +390,8 @@ test("boss_server logs answers the last lines, at most 200", async () => {
 	assert.equal(text(await a.tool("boss_server", { action: "logs", lines: 3 })).split("\n").length, 3);
 	assert.equal(text(await a.tool("boss_server", { action: "logs", lines: 5000 })).split("\n").length, 200);
 	assert.match(text(await a.tool("boss_server", { action: "logs", lines: 1 })), /n=299/);
+	assert.equal(text(await a.tool("boss_server", { action: "logs", session: "01a2b3c4", since: "15m" })), "(no line of the log matches)");
+	await assert.rejects(a.tool("boss_server", { action: "logs", since: "soon" }), /since: an ISO time/);
 });
 
 test("boss_server restart needs a one-line reason of 1 to 200 characters, restarts, and logs the reason with the asking session", async () => {

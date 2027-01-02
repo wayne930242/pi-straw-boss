@@ -746,7 +746,7 @@ export async function runServer(o: ServerOptions): Promise<ServerHandle> {
 		owner: (ticket) => ownerAnswer(ownerOps, ticket),
 		...(ledgerSweep ? { ledgerSweep: ledgerSweep.run } : {}),
 		status: () => ({ state: phase === "ready" ? "live" : phase, version, pid, mode, desk, uptimeMs: now() - startedAt, log: fileOf(slot, "log"), ...(own.lastError ? { lastError: own.lastError } : {}), ...(readRecord(slot)?.lastRestart ? { lastRestart: readRecord(slot)!.lastRestart } : {}) }),
-		logs: (lines) => tailLog(fileOf(slot, "log"), lines),
+		logs: (lines, pick) => tailLog(fileOf(slot, "log"), lines, undefined, pick),
 		async restart(reason, by) {
 			const soon = restartTooSoon();
 			if (soon) throw new Error(soon);

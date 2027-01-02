@@ -86,12 +86,16 @@ export function createLog(file: string, { now = Date.now, max = LOG_MAX, keep = 
 	};
 }
 
-/** The last `lines` lines of the log, reaching into `server.log.1` and on when the current file is short. Reads only what it needs, so a 5 MB log costs little. */
-export function tailLog(file: string, lines = 200, keep = LOG_KEEP): string[] {
-	const out: string[] = [];
+/** Which lines are asked for: those with a fact that starts with this session id, or has it in brackets (`by="session … (01a2b3c4)"`), and those since a time. */
+export interface LogPick { session?: string; since?: number }
+/** The last `lines` lines of the log, reaching into `server.log.1` and on when the current file is short. Reads only what it needs, so a 5 MB log costs little. `pick`: the last of those it asks for. */
+export function tailLog(file: string, lines = 200, keep = LOG_KEEP, pick?: LogPick): string[] {
+	const out: string[] = [], from = pick?.since === undefined ? "" : new Date(pick.since).toISOString();
+	const wanted = (line: string) => line >= from && (!pick?.session || line.toLowerCase().split(/[=(]"?/).slice(1).some((fact) => fact.startsWith(pick.session!)));
 	for (let n = 0; n <= keep && out.length < lines; n++) {
-		const text = readTail(n === 0 ? file : `${file}.${n}`, lines - out.length);
-		out.unshift(...text);
+		const name = n === 0 ? file : `${file}.${n}`;
+		if (from && (statSync(name, { throwIfNoEntry: false })?.mtimeMs ?? 0) < pick!.since!) break; // nothing was written in it since
+		out.unshift(...(pick ? (readText(name) ?? "").split("\n").filter((line) => line && wanted(line)).slice(out.length - lines) : readTail(name, lines - out.length)));
 	}
 	return out.slice(-lines);
 }

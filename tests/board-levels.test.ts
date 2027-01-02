@@ -23,7 +23,7 @@ test("40 mains with 30 items each: list has one physical line per main, query fi
 	}
 	const read = async (args: Record<string, unknown>) => {
 		const r = await tower.tool("board_read", { scope: "local", ...args }), text = r.content.map(c => c.type === "text" ? c.text : "").join("");
-		assert.deepEqual(r.details, JSON.parse(text)); return { text, rows: (r.details as { local: { main: string; items?: unknown[]; count: { done: number; total: number } }[] }).local };
+		assert.deepEqual(r.details, JSON.parse(text)); return { text, hint: (r.details as { hint?: string }).hint, rows: (r.details as { local: { main: string; items?: unknown[]; count: { done: number; total: number } }[] }).local };
 	};
 	const list = await read({}), lines = list.text.split("\n");
 	t.diagnostic(`list: ${lines.length} lines, ${list.text.length} characters for 40 mains × 30 items`);
@@ -34,6 +34,10 @@ test("40 mains with 30 items each: list has one physical line per main, query fi
 	for (const filter of [{ name: "OWNER-37" }, { ticket: "mp-37" }, { topic: "Owner-37" }]) {
 		const q = await read({ level: "query", ...filter });
 		assert.deepEqual(q.rows.map(r => r.main), ["owner-37"]); assert.doesNotMatch(q.text, /checklist-/);
+	}
+	for (const [topic, mains, said] of [["the owner 37 page", ["owner-37"], /^No topic matches .*by name/], ["billing export", [], /^No topic or main name matches "billing export"\. Try name:/]] as const) {
+		const q = await read({ level: "query", topic });
+		assert.deepEqual(q.rows.map(r => r.main), mains); assert.match(q.hint ?? "", said);
 	}
 	for (const name of ["owner-37", "session-37"]) {
 		const d = await read({ level: "detail", name });
